@@ -184,6 +184,34 @@ ratings and v3 multipliers, no line anchor), 1.65 points a drive vs 2.26 (TD 22%
 
 **Next step.** The drive-efficiency work; then whether team ratings should matter less against soft late defenses.
 
+## Big leads: the leader's starter keeps passing too much
+
+**Test case, 2026-11-15, LA at ARI (event 401873061).**
+- **The state:** LA led 34-6 with 13:47 left in the 4th, and ARI had the ball. Stafford had 249 yards, and LA's previous drive was 7 straight runs.
+- **The model:** 250+ at 85%, 275+ at 37%. It expected 3.3 more Stafford dropbacks, with a 2.8% chance of none.
+- **Kalshi:** 250+ at 27-33¢; 275+ had a 4¢ bid and a 20¢ ask.
+- **Result:** fill in after the game (final yards; did he drop back again?).
+
+**Base rate.** 2016-26 regular season (`pbp_sim`): the leader up 24-32, on defense, at 13:00-14:30 in the 4th. In those 90 games:
+- The starter (the team's most frequent passer) never dropped back again in 26%.
+- He averaged 2.4 more dropbacks.
+- He gained at least 1 more passing yard in 68%.
+
+The model's 2.8% chance of no dropbacks is far below the real 26%. That points to two gaps, and maybe both:
+- **Run share:** in big late leads, simulated play calls are not run-heavy enough.
+- **Pulled starters:** the starter-pull hazard (`coaches.py` `pull`) fires too rarely.
+
+Only 3 games match if the previous drive was all runs, too few to read.
+
+**Why it waits.** It moves player lines in blowouts, and it is the mirror image of the late-deficit gap above. Check it with that work, not as a gated rule.
+
+**Next step.** Compare simulated with real for leaders up 17+ in the 4th, by clock phase:
+- run share;
+- dropbacks per drive;
+- the share of games where the starter never drops back again.
+
+Then see which of the call model and the pull hazard explains the gap.
+
 ## Score correlation between the teams
 
 Measured 2026-11-14.
