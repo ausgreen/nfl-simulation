@@ -36,7 +36,24 @@ COARSE_S_EDGES = list(S_EDGES)
 FINE_S_EDGES = [-17, -9, -4, -1, 0, 3, 8, 16]  # also split one-score games at 3 (a field goal ties or wins)
 
 CALLS = ["pass", "run", "punt", "fg", "kneel", "spike", "pen"]   # pen: an accepted penalty, no play
-PASS_OUT = ["comp", "inc", "sack", "int", "int_td", "comp_fum", "sack_fum"]
+PASS_OUT = ["comp", "inc", "sack", "int", "int_td", "comp_fum", "sack_fum", "scramble", "scr_fum"]
+# A scramble (nflverse: play_type "run" on a dropback) is a dropback's outcome, with its own gains (scramble_gain): as
+# a run it drew designed-run gains, and 3rd/4th downs with 4+ to go then converted half as often as real ones (2023-25:
+# 3rd and 7-10, 34% real vs 18%; but conditioning on the real call picks the scrambles that found room: over all
+# 3rd/4th-down tries from the same states conversion was right either way, and drive points moved < 0.01). Off
+# (scrambles are runs) until a season backtest says otherwise; refit after changing it.
+SCRAMBLES = False
+# The 2025 kickoff rule (returns encouraged) lengthened the time from a scoring snap to the next snap, which includes
+# the kickoff: 6.2-7.0 s in 2023-24, 9.6 in 2025 and 2026. Set to 2025, the clock after a score is learned only from
+# training seasons under the rule, once there is one (2026: 7.5 s -> 9.4, snaps 125.0 -> 124.5, real 123.2). Off
+# (None): the 2026 backtest was mixed (pregame totals better in 92% of resamples, in-game spreads worse in 97%).
+KICKOFF_RULE = None
+
+
+def pass_labels() -> list:
+    return PASS_OUT if SCRAMBLES else PASS_OUT[:7]
+
+
 RUN_OUT = ["run", "run_fum"]
 # elapsed-time categories (clock used from this snap to the next one)
 CATS = ["run", "comp", "inc", "sack", "turnover", "punt", "fg", "kneel", "spike", "score", "pen"]
@@ -327,6 +344,7 @@ class Tables:
     # game script, by coarse clock x score (script_cell): completion gains are scaled, runs shifted (yards)
     comp_scale: np.ndarray | None = None
     run_shift: np.ndarray | None = None
+    scramble_gain: Empirical | None = None   # yards on a scramble (pass_out "scramble"/"scr_fum"), by distance and zone
 
 
 def prepare(p: pd.DataFrame) -> pd.DataFrame:
@@ -366,18 +384,20 @@ def prepare(p: pd.DataFrame) -> pd.DataFrame:
     s["fgz"] = fg_bin(s.yardline_100)
     call = s.play_type.map({"pass": "pass", "run": "run", "punt": "punt", "field_goal": "fg", "qb_kneel": "kneel",
                             "qb_spike": "spike", "no_play": "pen"})
+    scr = ((s.play_type == "run") & (s.qb_dropback == 1)).to_numpy() & SCRAMBLES
+    call = call.mask(scr, "pass")
     s["call"] = call
-    po = np.select([(s.sack == 1) & (s.fumble_lost == 1), s.sack == 1,
+    po = np.select([scr & (s.fumble_lost == 1), scr, (s.sack == 1) & (s.fumble_lost == 1), s.sack == 1,
                     (s.interception == 1) & (s.td_team == s.defteam), s.interception == 1,
                     (s.complete_pass == 1) & (s.fumble_lost == 1), s.complete_pass == 1],
-                   ["sack_fum", "sack", "int_td", "int", "comp_fum", "comp"], "inc")
+                   ["scr_fum", "scramble", "sack_fum", "sack", "int_td", "int", "comp_fum", "comp"], "inc")
     s["pass_out"] = np.where(call == "pass", po, None)
     s["run_out"] = np.where(call == "run", np.where(s.fumble_lost == 1, "run_fum", "run"), None)
     scored = (s.touchdown == 1) | (s.field_goal_result == "made") | (s.safety == 1)
     turnover = (s.interception == 1) | (s.fumble_lost == 1)
     s["cat"] = np.select([scored, turnover, call == "pass", call == "run"],
                          [CATS.index("score"), CATS.index("turnover"),
-                          pd.Series(po, index=s.index).map({"comp": 1, "inc": 2, "sack": 3}).fillna(4).to_numpy(), 0],
+                          pd.Series(po, index=s.index).map({"comp": 1, "inc": 2, "sack": 3, "scramble": 0}).fillna(4).to_numpy(), 0],
                          pd.Series(call, index=s.index).map({"punt": 5, "fg": 6, "kneel": 7, "spike": 8, "pen": 10}).fillna(0)
                          .to_numpy()).astype(int)
     s["gain"] = np.where((call == "pass") & (s.complete_pass == 1), s.passing_yards.fillna(s.yards_gained),
@@ -614,7 +634,7 @@ def fit(p: pd.DataFrame, starters: dict) -> Tables:
     call.probs[fourth] = fourth_down_calls(s[s.d == 3], g[fourth])
     ps = s[s.call == "pass"]
     # pass results by situation, times what the score adds given the clock (trailing late: more interceptions)
-    pass_out = Categorical.fit_product(ps, "pass_out", PASS_OUT,
+    pass_out = Categorical.fit_product(ps, "pass_out", pass_labels(),
                                        [[["z"], ["t", "z"], ["d", "t", "z"], ["d", "t", "z", "c"]],
                                         [["c4"], ["c4", "s4"]] + ([["c4", "s"]] if SCRIPT_S == "s" else [])],
                                        ["d", "t", "z", "c", "s"])
@@ -629,8 +649,10 @@ def fit(p: pd.DataFrame, starters: dict) -> Tables:
                                              ["d", "t", "z", "zg"], ["d", "t", "z", "zg", "c"]])
     run_gain = Empirical.fit(rs, "gain", [[], ["z"], ["z", "zg"], ["t", "z", "zg"]])
     sack_gain = Empirical.fit(ps[ps.pass_out.isin(["sack", "sack_fum"])], "gain", [[], ["z"]])
+    scr = ps[ps.pass_out.isin(["scramble", "scr_fum"])]
+    scramble_gain = Empirical.fit(scr, "gain", [[], ["z"], ["z", "zg"], ["t", "z", "zg"]]) if len(scr) else None
     comp_scale, run_shift = script_gains(comp, rs, comp_gain, run_gain)
-    to = s[s.pass_out.isin(["int", "comp_fum"]) | (s.run_out == "run_fum")]
+    to = s[s.pass_out.isin(["int", "comp_fum", "scr_fum"]) | (s.run_out == "run_fum")]
     to = to[to.has_next & (to.next_posteam != to.posteam)]
     turnover_yl = Empirical.fit(to, "next_yl", [[], ["z"]])
     pu = s[(s.call == "punt") & s.has_next & (s.next_posteam != s.posteam)]
@@ -640,7 +662,10 @@ def fit(p: pd.DataFrame, starters: dict) -> Tables:
     levels = [[], ["cat"], ["cat", "tox"], ["cat", "tox", "c"], ["cat", "tox", "c", "s3"]]
     if ELAPSED_BY_SCORE:  # how far behind or ahead, where a cell has the plays for it
         levels.append(["cat", "tox", "c", "s"])
-    elapsed = Empirical.fit(s[~warned], "elapsed", levels, min_n=30)
+    el = s[~warned]
+    if KICKOFF_RULE is not None and (el.season >= KICKOFF_RULE).any():
+        el = el[(el.cat != CATS.index("score")) | (el.season >= KICKOFF_RULE)]
+    elapsed = Empirical.fit(el, "elapsed", levels, min_n=30)
     # who calls a timeout after a play, by clock phase, score, the play and the timeouts each side has left
     tm = s[s.has_next].assign(tx=lambda x: x.tox.astype(str))
     timeout = Categorical.fit_product(tm, "tx", ["0", "1", "2"],
@@ -667,4 +692,4 @@ def fit(p: pd.DataFrame, starters: dict) -> Tables:
     return Tables(call, pass_out, run_out, comp_gain, run_gain, sack_gain, turnover_yl, punt_yl, elapsed, fg_make,
                   exit_hazard, kickoff_starts(last), float((xp.extra_point_result == "good").mean()),
                   tuple(sorted(p.season.unique())), kick_turnovers(p), pen, timeout, *tries(p), *onside(p),
-                  comp_scale, run_shift)
+                  comp_scale, run_shift, scramble_gain)

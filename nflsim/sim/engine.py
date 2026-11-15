@@ -239,10 +239,13 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             f_comp = np.exp(tp["comp"][rp, pp] + dp)
             f_sack = np.exp(tp["sack"][rp, pp] - dp)
             f_int = np.exp(tp["int"][rp, pp] - dp)
-            # outcomes: comp, inc, sack, int, int_td, comp_fum, sack_fum
-            q = q * np.column_stack([f_comp, np.ones(len(ip)), f_sack, f_int, f_int, f_comp, f_sack])
+            # outcomes: comp, inc, sack, int, int_td, comp_fum, sack_fum, scramble, scr_fum (tables.PASS_OUT; no
+            # scrambles in tables fit with SCRAMBLES off)
+            one = np.ones(len(ip))
+            q = q * np.column_stack([f_comp, one, f_sack, f_int, f_int, f_comp, f_sack, one, one])[:, :q.shape[1]]
             o = T.sample_rows(rng, q)
-            ev[ip] = np.array([0, 1, 2, 3, 3, 4, 4], dtype=np.int8)[o]  # comp, inc, sack, int, int (TD), fumble x2
+            # comp, inc, sack, int, int (TD), fumble x2, scramble (shown as a run), its fumble
+            ev[ip] = np.array([0, 1, 2, 3, 3, 4, 4, 5, 4], dtype=np.int8)[o]
             if trace is not None:
                 np.add.at(drops, (a[ip], p[ip]), ~out[a[ip], p[ip]])
             comp = (o == 0) | (o == 5)
@@ -269,9 +272,20 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             ii = ip[o == 3]
             turn[ii] = True
             dtd[ip[o == 4]] = True
-            to = np.concatenate([fum, ii])
+            # scramble: its own gains, shifted by the team's efficiency like a run's (not by the run rating, which
+            # is designed runs')
+            isc = ip[(o == 7) | (o == 8)]
+            if len(isc):
+                g = tb.scramble_gain.sample(rng, tb.scramble_gain.cell(t=t[isc], z=z[isc], zg=zg[isc]))
+                gain[isc] = np.minimum(np.floor(g + RUN_YDS_PER_DELTA * dl[isc] + rng.random(len(isc))), y[isc])
+                td[isc] = (gain[isc] >= y[isc]) & (o[(o == 7) | (o == 8)] == 7)
+            sfum = ip[o == 8]
+            sfum = sfum[~td[sfum]]
+            turn[sfum] = True
+            to = np.concatenate([fum, ii, sfum])
             new_yl[to] = tb.turnover_yl.sample(rng, tb.turnover_yl.cell(z=z[to]))
-            cat[ip] = np.select([comp, o == 1, o == 2], [1, 2, 3], 4)  # a strip sack is a turnover
+            # a strip sack and a scramble's fumble are turnovers; a scramble runs the clock like a run
+            cat[ip] = np.select([comp, o == 1, o == 2, o == 7], [1, 2, 3, 0], 4)
             # the starter may leave after this dropback
             on = ~out[a[ip], p[ip]]
             h = tb.exit_hazard.probs[tb.exit_hazard.cell(c=c[ip], s=s[ip]), 1]
@@ -454,7 +468,8 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
         if record or trace is not None:
             ev[iu], ev[ifg] = 6, np.where(fg_good[ifg], 7, 8)
             ev[ik], ev[call == 5] = 9, 10
-            ev[td & (call == 0)], ev[td & (call == 1)], ev[dtd], ev[safety] = 11, 12, 13, 14
+            ran = (call == 1) | (ev == 5)  # a scramble's touchdown is a touchdown run
+            ev[td & ~ran], ev[td & ran], ev[dtd], ev[safety] = 11, 12, 13, 14
         if record:
             event[a], last_gain[a], last_downs[a] = ev, gain, on_downs
         if trace is not None:

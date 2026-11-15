@@ -114,7 +114,9 @@ Score bins split one-score games at 3 points (9 bins, `tables.set_score_bins`); 
 clock phases (`tables.set_clock_bins`); the clock to the next snap is keyed by score (`ELAPSED_BY_SCORE`). See
 `docs/model-improvements.md` for both improvement passes (v3 unchanged: no feature tried beat noise) and
 `experiments/model_improve/` for the season backtest harness (`backtest.py`, `compare.py`, `reliability.py`,
-`upsets.py`). `tables.SEASON_HALF_LIFE` and `teams.ANCHOR_LINE_BIAS` were tried and are off.
+`upsets.py`). `tables.SEASON_HALF_LIFE`, `teams.ANCHOR_LINE_BIAS`, `tables.SCRAMBLES` (scrambles as a dropback outcome)
+and `tables.KICKOFF_RULE` (the clock after a score from seasons under the 2025 kickoff rule) were tried and are off
+(`docs/future-work.md`).
 
 ## Caches (`data/live/`, gitignored except `wf_rows.parquet`)
 
