@@ -115,8 +115,36 @@ ends in a punt 37.7% of the time vs 35.4% real, and scores 1.78 points vs 1.94 (
 right but it comes from fewer, longer drives in real games and more, shorter ones in the simulator. Teams down 9-16
 late are the same gap at its largest (below).
 
-**Next step.** Find where simulated drives stall from the same starts: 3-and-outs, 1st- and 2nd-down gains with team
-effects on, and what the team ratings do to per-play rates (the tables alone are close to right).
+**Where it comes from** (2026-11-15; drives replayed with parts of the team columns removed, `drives.py` with
+`NEUTRAL=1`, `DROP=...` or `AN=1`; points per drive, real 1.94):
+
+| Replay | Points / drive | Punts |
+|---|---|---|
+| Tables only (no team columns, multiplier 1) | 1.90 | 35.8% (real 35.4%) |
+| Team columns, multiplier from v3 (no anchor) | 1.79 | 37.6% |
+| ... without the ratings / without the coach columns | 1.80 / 1.78 | |
+| ... with multiplier 1 | 1.87 | 36.2% |
+| Anchored as in the live model | 1.81 | 37.3% |
+
+- The tables alone are about right on average, but not season by season: 2023 +0.08 a drive, 2024 -0.10, 2025 -0.08
+  (se 0.04). Real drives got 0.24 points better from 2023 (1.79) to 2025 (2.03); the 5-season tables rose 0.07.
+  Recency-weighted tables follow it *less* (half-life 2: 2024 -0.12, 2025 -0.10; half-life 1: -0.15, -0.11), so it
+  is a season's level, not a trend the recent seasons predict. Team ratings and the line anchor are what can see it.
+- Anchored, every season is below real (-0.08, -0.13, -0.16). The anchor's efficiency shift averages ~0 (delta
+  -0.02..+0.01), and the multiplier is 0.94 in 2023 and ~1.0 since. Its target is the lines' implied points, which sit
+  ~1 point a game below real scoring (2025: simulated 44.9, real 46.0), and the simulator spreads those points over
+  more possessions than real games (2025: 20.3 changes of possession vs 19.0), so each drive gets less.
+- Teams down 9-16 late are the same pattern at its largest (tables only: 1.80 vs 2.26 real; anchored 1.66).
+
+**Tried.** Recency weighting (above). `teams.ANCHOR_LINE_BIAS` (aim at implied points plus the training seasons'
+average miss) was tried 2026-11-14: pregame spreads worse; off.
+
+**Why it waits.** No single defect: the per-drive level is the season's (which the tables can't know), and the anchor
+keeps game totals at the lines. Moving points from extra possessions into fewer, better drives needs the snap and
+possession count right first (pace section), then a re-anchor.
+
+**Next step.** Count possessions per game by season, simulated vs real, with and without `KICKOFF_RULE`, and see
+whether matching them moves the anchored per-drive points toward real.
 
 ## Late deficits: teams down 9-16 still score too little
 
