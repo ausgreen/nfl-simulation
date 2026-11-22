@@ -26,6 +26,7 @@ import threading
 import time
 import traceback
 from datetime import datetime, timezone
+from functools import cached_property
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -267,25 +268,40 @@ class LiveModel:
             self.params[gid] = an.iloc[0]
         return self.params[gid], qbs
 
+    @cached_property
+    def non_qbs(self) -> frozenset[str]:
+        """Names (lower case) that belong only to non-quarterbacks in nflverse's players list: a receiver's or
+        running back's trick-play pass doesn't mean the starter is out (2026-11-15: WR Malik Washington's 34-yard TD
+        pass marked Kyle McCord out). A name a QB shares, or a player missing from the list, still counts as a QB."""
+        try:
+            p = pd.read_csv(self.ds.data_dir / "nflverse" / "players.csv", usecols=["display_name", "position"])
+        except (OSError, ValueError):
+            return frozenset()
+        p = p.dropna().assign(name=lambda d: d.display_name.str.lower())
+        return frozenset(set(p.name) - set(p.name[p.position == "QB"]))
+
     @staticmethod
-    def _starter_yards(passers: list, name: str | None, latest: str | None = None) -> tuple[float, bool, str | None]:
+    def _starter_yards(passers: list, name: str | None, latest: str | None = None,
+                       non_qbs: frozenset[str] = frozenset()) -> tuple[float, bool, str | None]:
         """(yards, out, name shown): the expected starter's yards; out if another QB has taken over — he threw the
         team's latest pass (`latest`, espn.last_passers: "K.Pickett"), or has 5+ attempts and more than half the
-        starter's while the starter didn't throw the latest one."""
+        starter's while the starter didn't throw the latest one. Passers in `non_qbs` (LiveModel.non_qbs: trick
+        plays) are ignored, except that a non-QB throwing the latest pass doesn't stop the starter's earlier
+        ones counting."""
         if not passers:
             return 0.0, False, name
         last = (name or "").split()[-1].lower() if name else ""
         mine = [r for r in passers if last and r[0].split()[-1].lower() == last]
-        if not mine:  # starter not in the box score: follow the leading passer
-            lead = passers[0]
-            return lead[3], False, lead[0]
+        if not mine:  # starter not in the box score: follow the leading quarterback
+            lead = next((r for r in passers if r[0].lower() not in non_qbs), None)
+            return (lead[3], False, lead[0]) if lead else (0.0, False, name)
 
         def threw_latest(full: str) -> bool:  # "Kenny Pickett" vs "K.Pickett"
             if not latest or "." not in latest:
                 return False
             initial, surname = latest.split(".", 1)
             return full.split()[-1].lower() == surname.lower() and full[:1].upper() == initial[:1].upper()
-        others = [r for r in passers if r is not mine[0]]
+        others = [r for r in passers if r is not mine[0] and r[0].lower() not in non_qbs]
         if threw_latest(mine[0][0]):
             return mine[0][3], False, mine[0][0]
         out = any(threw_latest(r[0]) for r in others) or (
@@ -324,8 +340,8 @@ class LiveModel:
             su = self.setup(s["season"])
         home, away = s["home"], s["away"]
         latest = s.get("last_passer") or {}
-        y0, out0, n0 = self._starter_yards(s["passers"].get(home, []), qbs[home][0], latest.get(home))
-        y1, out1, n1 = self._starter_yards(s["passers"].get(away, []), qbs[away][0], latest.get(away))
+        y0, out0, n0 = self._starter_yards(s["passers"].get(home, []), qbs[home][0], latest.get(home), self.non_qbs)
+        y1, out1, n1 = self._starter_yards(s["passers"].get(away, []), qbs[away][0], latest.get(away), self.non_qbs)
         to = [3.0 if v is None else float(v) for v in (s.get("timeouts") or [None, None])]
         st = {"clock": s["clock"], "margin": s["margin"], "pos": s["pos"], "kick": s["kick"], "yl": s["yl"],
               "down": s["down"], "togo": s["togo"], "yds0": y0, "yds1": y1, "out0": out0, "out1": out1,

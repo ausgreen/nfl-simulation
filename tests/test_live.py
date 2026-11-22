@@ -196,6 +196,14 @@ def test_a_backup_throwing_the_latest_pass_marks_the_starter_out():
     assert app.LiveModel._starter_yards(car, "Bryce Young", None) == (163.0, False, "Bryce Young")  # 1 attempt: not yet
 
 
+
+def test_a_non_qb_trick_play_pass_does_not_mark_the_starter_out():
+    mia = [("Malik Washington", "4569603", 1, 34.0), ("Kyle McCord", "4432665", 8, 34.0)]
+    non_qbs = frozenset({"malik washington"})
+    assert app.LiveModel._starter_yards(mia, "Kyle McCord", "M.Washington", non_qbs) == (34.0, False, "Kyle McCord")
+    assert app.LiveModel._starter_yards(mia, "Kyle McCord", "M.Washington") == (34.0, True, "Kyle McCord")
+    assert app.LiveModel._starter_yards(mia, "Tua Tagovailoa", "M.Washington", non_qbs) == (34.0, False, "Kyle McCord")
+
 def test_local_pages_point_at_this_server():
     for page in (app.HOME, app.EDGES, app.WATCH, app.GAME, app.CHART):
         html = app._local(page).decode()
