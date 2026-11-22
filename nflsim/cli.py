@@ -74,6 +74,8 @@ def cmd_live(ds, a):
 
 def cmd_worker(ds, a):
     from .hosted.publish import LocalDir, S3Compatible
+    from .hosted.alerts import Alerts, config as alert_config
+    from .hosted.paper import Paper
     from .hosted.worker import Worker
     from .live import espn, feed
 
@@ -111,7 +113,9 @@ def cmd_worker(ds, a):
     print(f"simulating in {procs} process{'es' if procs > 1 else ''}")
     w = Worker(ds, pub, every=a.every, only=set(a.game) if a.game else None, prices=prices, procs=procs, wake=wake, feed=a.feed,
                history=None if a.replay else ds.data_dir / "live" / "history",
-               refresh=None if a.replay else lambda: _refresh_data(ds), preds_every=None if a.replay else 3 * 3600.0)
+               refresh=None if a.replay else lambda: _refresh_data(ds), preds_every=None if a.replay else 3 * 3600.0,
+               paper=None if a.replay else Paper(ds.data_dir / "live" / "paper"),
+               alerts=None if a.replay else Alerts(ds.data_dir / "live" / "alerts", **alert_config()))
     if a.once:
         w.start()
         w.tick()

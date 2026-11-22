@@ -94,6 +94,10 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   before its kickoff, and its final card) is also appended to
   `data/live/history/<UTC date>.jsonl.gz` (`Worker.history`, `read_history`; price records after a file's first list
   only the games that changed, `prices_at` fills them in; not in replays) for grading the model vs Kalshi.
+  `alerts.py`: a push notification (ntfy, `NTFY_TOPIC`) when the model and Kalshi disagree by 20+ points outside the
+  quote on a whole-game market for 60 s and through a newer play, at most one per game per 10 min; a diagnostic for
+  where the model fails to adapt, not a betting signal. Logged to `data/live/alerts/<UTC date>.jsonl`; not in replays
+  (`data/live/analysis/alerts/replay.py` runs it over a history file).
 
 Modeled since 2026-10-16: accepted penalties that wipe out the play, timeouts, two-minute warnings, overtime (NFL rules
 since 2025: each team's possession, then the next score wins; the live app reads which teams have had theirs from the drives), strip-sack and return fumbles, return TDs,

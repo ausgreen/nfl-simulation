@@ -58,6 +58,8 @@ from ..live import espn
 from ..live.app import LiveModel, _f, summary
 from .publish import max_age
 from .pages import render
+from .alerts import Alerts
+from .paper import Paper
 from .series import Series
 
 PAGE = Path(__file__).with_name("index.html")
@@ -65,6 +67,7 @@ GAME_PAGE = Path(__file__).with_name("game.html")
 EDGES_PAGE = Path(__file__).with_name("edges.html")
 WATCH_PAGE = Path(__file__).with_name("watch.html")
 CHART_PAGE = Path(__file__).with_name("chart.html")
+PAPER_PAGE = Path(__file__).with_name("paper.html")
 
 
 def _iso(t: float) -> str:
@@ -126,6 +129,8 @@ class Worker:
     feed: str = "espn"  # "kalshi": live games' state from Kalshi's live data (live.kalshi_feed), ESPN as fallback
     _kalshi_down: set = field(default_factory=set)  # games on ESPN because Kalshi's feed failed (logged once)
     series_every: float = 10.0
+    paper: Paper | None = None  # paper trading of the candidate strategies on every state and price (hosted.paper)
+    alerts: Alerts | None = None  # push alerts on big model-vs-Kalshi gaps (hosted.alerts)
     _series_at: dict = field(default_factory=dict)  # event -> monotonic time series/<event>.json was last published
 
     def __post_init__(self):
@@ -191,6 +196,9 @@ class Worker:
         self.put("edges.html", render(EDGES_PAGE).encode(), "text/html; charset=utf-8")
         self.put("watch.html", render(WATCH_PAGE).encode(), "text/html; charset=utf-8")
         self.put("chart.html", render(CHART_PAGE).encode(), "text/html; charset=utf-8")
+        self.put("paper.html", render(PAPER_PAGE).encode(), "text/html; charset=utf-8")
+        if self.paper is not None:
+            self.put_json("paper.json", self.paper.report(espn.source.now()))
         if self.history is not None:  # today's series so far (yesterday's file too: a night game crosses UTC midnight)
             now = espn.source.now()
             for day in sorted({datetime.fromtimestamp(now - 86400, timezone.utc), datetime.fromtimestamp(now, timezone.utc)}):
@@ -419,7 +427,8 @@ class Worker:
                 if g["event"] not in self._windowed and t is not None and t.out is not None and self._logs(g, now):
                     self.record("state", now, card=summary(t.out, g))
                     self._windowed.add(g["event"])
-        self.put_json("summary.json", [summary(self.games[g["event"]].out, g) for g in games])
+        cards = [summary(self.games[g["event"]].out, g) for g in games]
+        self.put_json("summary.json", cards)
         if self.prices and (self.priced is None or time.monotonic() - self.priced >= self.prices_every):
             self.priced = time.monotonic()
             try:
@@ -430,6 +439,18 @@ class Worker:
                     self.series.add_prices(now, quotes)
             except Exception as e:  # the page keeps the last prices
                 self.log(f"prices: {type(e).__name__}: {e}")
+                quotes = None
+            if self.paper is not None and quotes is not None:
+                try:
+                    if self.paper.observe(now, cards, quotes):
+                        self.put_json("paper.json", self.paper.report(now))
+                except Exception as e:  # paper trading never stops the worker
+                    self.log(f"paper: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+            if self.alerts is not None and quotes is not None:
+                try:
+                    self.alerts.observe(now, cards, quotes)
+                except Exception as e:  # alerts never stop the worker
+                    self.log(f"alerts: {type(e).__name__}: {e}\n{traceback.format_exc()}")
         for ev in sorted(self.series.dirty & {g["event"] for g in games}):
             if time.monotonic() - self._series_at.get(ev, -1e9) >= self.series_every:
                 self.put_json(f"series/{ev}.json", self.series.json(ev))

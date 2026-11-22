@@ -7,7 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 TABS = (("./", "All games"), ("game.html", "Game"), ("chart.html", "Chart"), ("edges.html", "Model vs Kalshi"),
-        ("watch.html", "Watch list"))
+        ("watch.html", "Watch list"), ("paper.html", "Paper trades"))
 CURRENT = ' aria-current="page"'
 
 

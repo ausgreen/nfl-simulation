@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper trades</title>
+<style>
+/*@shared.css*/
+th, td { white-space: nowrap; }
+td.rule { white-space: normal; min-width: 260px; }
+.up { color: var(--accent); }
+.down { color: var(--warn); }
+.panel { overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!--@nav Paper trades-->
+  <header class="top">
+    <h1>Paper trades</h1>
+    <span class="muted" id="updated"></span>
+  </header>
+  <section class="panel">
+    <table>
+      <thead><tr><th>#</th><th>Strategy</th><th class="r">Bets</th><th class="r">Open</th><th class="r">Won</th>
+        <th class="r">Games</th><th class="r">Staked</th><th class="r">P/L</th><th class="r">ROI</th></tr></thead>
+      <tbody id="rules"><tr><td colspan="9" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </section>
+  <section class="panel">
+    <table>
+      <thead><tr><th>#</th><th>Game</th><th>Market</th><th>Side</th><th>When</th><th class="r">Paid</th>
+        <th class="r">Model</th><th class="r">Result</th></tr></thead>
+      <tbody id="bets"></tbody>
+    </table>
+  </section>
+  <footer>
+    <p>Each strategy's rule runs on every published state and Kalshi price; a signal buys 1 contract of the side at
+      its price 5 s later (yes: the ask; no: 1 − the bid) plus Kalshi's taker fee, held to settlement. One bet per
+      strategy, market and side. Paper only: no orders are placed. Rules 1–5: the 2026-11-01 backtest; rule 6:
+      pre-registered 2026-11-09. Staked and P/L count settled bets only.</p>
+  </footer>
+</div>
+
+<script>
+/*@shared.js*/
+</script>
+<script>
+(() => {
+  const { $, esc, pct, cents, getJSON, cue, listen, streaming } = nfl;
+  const PAPER = "paper.json", EVERY_S = 15;
+  const signed = (x) => x == null ? "—" : (x >= 0 ? "+$" : "−$") + Math.abs(x).toFixed(2);
+  const tone = (x) => x == null ? "" : x > 0.005 ? "up" : x < -0.005 ? "down" : "";
+
+  function draw(d) {
+    $("rules").innerHTML = d.rules.map((r) => `<tr data-key="${r.id}"><td>${r.id}</td><td class="rule">${esc(r.text)}</td>
+      <td class="r num">${r.bets}</td><td class="r num">${r.open}</td><td class="r num">${r.won}/${r.settled}</td>
+      <td class="r num">${r.games}</td><td class="r num">$${r.staked.toFixed(2)}</td>
+      <td class="r num ${tone(r.pl)}">${signed(r.pl)}</td><td class="r num ${tone(r.roi)}">${r.roi == null ? "—" : (r.roi >= 0 ? "+" : "") + pct(r.roi)}</td></tr>`).join("");
+    $("bets").innerHTML = d.bets.map((b) => `<tr><td>${esc(b.rule)}</td>
+      <td><a href="game.html?event=${encodeURIComponent(b.event)}">${esc(b.game)}</a></td><td>${esc(b.market)}</td>
+      <td>${esc(b.side)}</td><td class="muted">${esc(b.clock || b.phase)} · ${new Date(b.t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</td>
+      <td class="r num">${cents(b.cost)}</td><td class="r num">${pct(b.model)}</td>
+      <td class="r num ${tone(b.pl)}">${b.pl == null ? `<span class="muted">open</span>` : signed(b.pl)}</td></tr>`).join("")
+      || `<tr><td colspan="8" class="muted">No paper bets yet.</td></tr>`;
+    $("updated").textContent = `updated ${new Date(d.updated).toLocaleTimeString()}`;
+    cue("#rules tr");
+  }
+  let busy = false;
+  async function refresh(force) {
+    if (busy || (streaming() && !force)) return;
+    busy = true;
+    try { draw(await getJSON(PAPER, "No paper trades published yet.")); }
+    catch (e) { $("updated").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    finally { busy = false; }
+  }
+  listen([PAPER], (path, body) => draw(body));
+  refresh(true);
+  setInterval(refresh, EVERY_S * 1000);
+})();
+</script>
+</body>
+</html>
