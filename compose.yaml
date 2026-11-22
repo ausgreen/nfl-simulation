@@ -7,6 +7,7 @@ services:
     env_file: .env                  # R2_*, and KALSHI_API_KEY_ID + KALSHI_PRIVATE_KEY_PATH=/run/secrets/kalshi.pem
     volumes:
       - ./data/live:/app/data/live  # caches (simulator set-up, week predictions) survive rebuilds
+      - ./data/nflverse:/app/data/nflverse  # stats, schedules, pbp: the worker's daily refresh survives rebuilds
       - ./secrets:/run/secrets:ro   # kalshi.pem (Kalshi's WebSocket feed); never synced from the laptop
     logging:
       driver: json-file

@@ -4,7 +4,9 @@
 set -eu
 host="deploy@${1:?usage: deploy/push.sh <server-ip>}"
 cd "$(dirname "$0")/.."
-rsync -az --delete --exclude-from=deploy/rsync-exclude ./ "$host:/opt/nflsim/"
+rsync -az --delete --exclude-from=deploy/rsync-exclude --exclude=/data/nflverse/ ./ "$host:/opt/nflsim/"
+# nflverse data is a volume the worker refreshes daily: send only what's newer here, keep what the server fetched since
+rsync -az --update data/nflverse/ "$host:/opt/nflsim/data/nflverse/"
 # caches only where the server has none (built here, they save the server a ~1 min rebuild; if they don't match the
 # server's files they're rebuilt there anyway)
 rsync -az --ignore-existing --include="*.pkl" --include="*.parquet" --exclude="*" data/live/ "$host:/opt/nflsim/data/live/"

@@ -116,6 +116,7 @@ and `https://nfl.austingreen.net/status.json` (after the login): `updated` is re
 | Restart | `docker compose restart` |
 | Stop (off-season) | `docker compose stop`; back with `docker compose start` (or delete the server and recreate it) |
 | New code or data | from the laptop: `deploy/push.sh <server-ip>` (the server's caches are kept; the set-up rebuilds if `sim/` or the pbp files changed) |
+| Stats, schedules, pbp | `data/nflverse/` is a volume: the worker re-downloads it daily when no game is on, and it survives deploys (`push.sh` only sends files newer than the server's). Before 2026-11-22 it was baked into the image, so every deploy reset it to the laptop's copy |
 | Starter change | edit `data/curated/roster.csv`, `deploy/push.sh`, then delete the week's cached predictions (below), which picked the old starter |
 | Give someone access | add their email to the Access policy |
 | New R2 keys | edit `/opt/nflsim/.env` on the server, `docker compose up -d` |
