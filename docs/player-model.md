@@ -109,3 +109,43 @@ rush_td) and `slate.first_td` (the first offensive touchdown's team and player, 
 `experiments/player_model/one_game.py <game_id>`: a past game from kickoff, each player's simulated numbers vs what he
 did. 2025_11_KC_DEN: 33-36 targets and 20-25 carries a team; Kelce 5.2 targets (his 2025 share ~16-18%; he had 13
 that day), Rice 65 receiving yards (10th-90th percentile 20-117; he had 38).
+
+## Step 4: backtest (2026-11-29)
+
+`experiments/player_model/backtest.py SEASON` simulates every game of a season from kickoff with the player layer
+(2,000 per game; games anchored as the season backtest does, from `an_<SEASON>_cur.parquet`; shares, situations and
+profiles from earlier games only; ~1 min a season); `score.py SEASON` scores it. Baseline: the player's own last 8
+games (this season and last, 3+ needed), the fraction that reached the line.
+
+| | 2025 | 2024 |
+|---|---|---|
+| player-games | 6,228 | 6,254 |
+| Brier vs baseline, receiving-yards lines 10-150 | 7-9% better at every line | 15% better on average |
+| receptions lines 1-10 | 1-11% better | |
+| rushing-yards lines 10-125 | 2-8% better | |
+
+Calibration, all lines pooled (predicted -> actual), 2025:
+
+| | 0.15 | 0.35 | 0.55 | 0.75 | 0.85 | 0.95 |
+|---|---|---|---|---|---|---|
+| receiving yards | 0.14 | 0.34 | 0.51 | 0.72 | 0.83 | 0.93 |
+| receptions | 0.16 | 0.34 | 0.49 | 0.68 | 0.79 | 0.93 |
+| rushing yards | 0.17 | 0.34 | 0.52 | 0.67 | 0.78 | 0.93 |
+
+2024 is the same within 0.01-0.02.
+
+What's left, by size:
+
+1. **Overconfidence at the top: players who leave the game.** Of the 1,992 player-games given a 90%+ chance of a
+   catch in 2025, 6.5% had none (model: 3.7%); half of those misses were players on under 40% of the snaps (hurt
+   early, or a smaller role than usual), who are 10% of the confident ones. Without them: 3.7% vs 3.4%. The engine
+   needs an exit hazard for skill players, as it has for QBs (general, not a rule for some situations).
+2. **Team pass volume is high:** 32.5 simulated targets a team-game vs 30.5 real in 2025 (31.3 in 2024), receiving
+   yards 233 vs 225 (236 vs 231). That's the team model (the call table is fit on the 5 seasons before, and passing
+   fell), not the player layer: shares are calibrated given the volume.
+3. **QB rushing yards are low:** 12.7 vs 14.4 a game (2024: 13.3 vs 16.1), carries a little high (3.7 vs 3.3). A QB's
+   runs get the team's run gains, but scrambles gain more; `tables.SCRAMBLES` (scrambles as a dropback outcome with
+   their own gains) is the general fix to re-test with the player layer on.
+
+Not graded against Kalshi yet: the history log only has the passing-yards and score markets. Recording Kalshi's
+receiving-yards and receptions prices (`KXNFLRECYDS`, `KXNFLREC`) has to start before that can happen.
