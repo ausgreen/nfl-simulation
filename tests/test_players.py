@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 
 from nflsim.players import data as PD
@@ -33,3 +34,17 @@ def test_player_games_count_like_the_box_score():
     assert g.loc["RB1", ["carries", "rush_yds", "targets"]].tolist() == [1, 5, 0]
     t = PD.team_games(p).iloc[0]
     assert t.pass_yds == t.rec_yds == 42
+
+
+def test_pregame_shares_use_only_earlier_games_and_shrink_to_the_position():
+    from nflsim.players import tables as PT
+
+    o = {f"o{i}": 0.0 for i in range(len(PT.OUTCOMES))}
+    rows = [dict(player_id="WR1", pos="WR", game_id=f"g{w}", team="A", season=2025, week=w, targets=t, carries=0.0,
+                 air=0.0, team_targets=30.0, team_carries=25.0, **o) for w, t in ((1, 9.0), (2, 9.0), (3, 0.0))]
+    f = pd.DataFrame(rows)
+    pri = {"WR": {"target": 0.1, "carry": 0.0, "profile": np.full(len(PT.OUTCOMES), 1 / len(PT.OUTCOMES))}}
+    pre = PT.pregame(f, pri, PT.Params(half_life=1e9, offseason=1.0, k_target=30.0))
+    assert abs(pre.p_target[0] - 0.1) < 1e-9  # no history: the position's share
+    assert abs(pre.p_target[1] - (9 + 3) / (30 + 30)) < 1e-9  # game 1 only: 9 of 30 targets, plus 30 at 10%
+    assert abs(pre.p_target[2] - (18 + 3) / (60 + 30)) < 1e-9  # week 3's own zero targets aren't used for week 3

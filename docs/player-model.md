@@ -53,3 +53,37 @@ Volume (shares) and depth (air yards per target) are stable; overall efficiency 
 mostly noise over half a season. So: estimate shares carefully, give each receiver his depth profile (it sets the
 spread of his outcomes, which Kalshi's 10+ to 150+ ladders price), and shrink efficiency hard toward the role's
 average. Runs keep the team's gain table, with at most a small per-runner shift.
+
+## Step 2: who gets the ball (2026-11-29)
+
+`players/tables.py`. The team tables keep deciding what a play is; this decides whom it went to. On a pass with outcome
+o (incomplete, or a completion in one of 8 gain bins), the target is drawn from the offense's active players with
+chance proportional to *pregame target share × position-situation multiplier × his chance of outcome o on a target*.
+A run's carrier: carry share × multiplier (the gain stays the team's). So the receivers' yards add up to the passer's
+and the team tables and the QB calibration don't change.
+
+- **Active players:** an offensive snap in the game (`snaps.csv`, 2013 on); live, the expected actives (inactives are
+  known ~90 min before kickoff). The snap count itself isn't used: it isn't known before the game.
+- **Pregame shares:** his targets over his team's targets in the games he played, decayed with a 4-game half-life
+  (last season's games at half weight), plus 10 pseudo team-targets at his position's average share (carries: 8).
+  Chosen on 2020-2024 (`experiments/player_model/eval_shares.py grid`; flat around these).
+- **Situations:** goal to go, red zone, 3rd/4th and 7+, 3rd/4th and 2-, the last 2:00 of a half, else; one
+  multiplier per position (WR/TE/RB/QB/other), fit on the 5 seasons before, with 50 pseudo-plays at 1 (fake punts
+  by punters and safeties otherwise got 100x+).
+- **Profiles:** his targets' outcome mix (incomplete, gain bins), all his targets kept, plus 160 pseudo-targets at
+  his position's mix (`eval_profile.py`). A prior by position × his air yards per target did only a little better
+  (0.0350 vs 0.0332 nats per target on 2020-2024, `eval_adot.py`): left out for now.
+
+Held out on 2025 (mean log chance of the actual player; its geometric mean in brackets):
+
+| | target | carrier |
+|---|---|---|
+| position averages only | -2.370 (0.094) | -1.541 (0.214) |
+| + the player's own share | -2.104 (0.122) | -1.262 (0.283) |
+| + situation | -2.101 (0.122) | -1.216 (0.297) |
+| + profile, given the play's outcome | -2.062 (0.127) | |
+
+The shares are calibrated: by decile of predicted share on 2025, targets 0.221 predicted / 0.222 actual at the top,
+0.134 / 0.136, 0.086 / 0.083, 0.055 / 0.055; carries 0.398 / 0.402, 0.116 / 0.111. Situations matter for carries
+(QBs ×3.3 on 3rd and long: scrambles; RBs ×0.56) and little for targets at the position level (RBs ×0.87 on 3rd and
+long, TEs ×1.27 at the goal line); a player-level situational share (the 3rd-down back) is a possible later gain.

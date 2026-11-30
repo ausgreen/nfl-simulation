@@ -1,6 +1,6 @@
 """Plays with their players, and each player's game: targets, catches, yards, carries, touchdowns.
 
-`plays(ds, seasons)` joins data/nflverse/pbp_player (sim.data.PLAYER_COLS) to nothing else: one row per regular-season
+`plays(ds, seasons)` joins data/nflverse/pbp_player (sim.data.PLAYER_COLS) to pbp_sim's situation: one row per regular-season
 play that counts in the box score (pass or run plays; no penalties that wipe the play out, no two-point tries).
 `player_games(plays)` sums them per player and game, the way nflverse's player stats count them:
 
@@ -18,11 +18,19 @@ import pandas as pd
 
 from ..data import Dataset
 from ..nflverse import FRANCHISE
-from ..sim.data import player_pbp_dir
+from ..sim.data import player_pbp_dir, sim_pbp_dir
+
+
+SITUATION = ["down", "ydstogo", "yardline_100", "qtr", "half_seconds_remaining", "game_seconds_remaining",
+             "total_home_score", "total_away_score", "home_team"]  # from pbp_sim
 
 
 def plays(ds: Dataset, seasons) -> pd.DataFrame:
+    """The plays with their players (pbp_player) and their situation (SITUATION, from pbp_sim)."""
     p = pd.concat([pd.read_parquet(player_pbp_dir(ds) / f"pbp_{s}.parquet") for s in seasons], ignore_index=True)
+    sit = pd.concat([pd.read_parquet(sim_pbp_dir(ds) / f"pbp_{s}.parquet", columns=["game_id", "play_id"] + SITUATION)
+                     for s in seasons], ignore_index=True)
+    p = p.merge(sit, on=["game_id", "play_id"], how="left")
     for c in ("posteam", "defteam", "td_team"):
         p[c] = p[c].replace(FRANCHISE)
     p = p[p.play_type.isin(["pass", "run", "qb_kneel", "qb_spike"]) & (p.two_point_attempt != 1)]
