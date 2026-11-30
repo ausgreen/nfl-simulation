@@ -52,7 +52,7 @@ DRIVE_RESULTS = ["defensive touchdown", "safety", "touchdown", "field goal", "mi
 
 def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps: int = 400,
              points: bool = False, record: bool = False, drive: bool = False, quarters: bool = False,
-             overtime: bool = True, audit: dict | None = None, trace: dict | None = None):
+             overtime: bool = True, audit: dict | None = None, trace: dict | None = None, players=None):
     """Final passing yards of both starters: array (rows, n, 2); with points=True also each team's points
     scored from the start state on (rows, n, 2). With record=True (use a small max_steps), returns a dict of the
     state after the last step instead: yds, pts, pos, yl, down, togo, clock, margin, kick, done, event (code into
@@ -70,12 +70,18 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
     trace (a dict, filled in place): per game, "first" (rows, n) the first snap's event (code into EVENTS, -1 if
     none), "first_pos" (rows, n) its offense, and "dropbacks" (rows, n, 2) each starter's dropbacks from here on.
 
+    players (a players.slate.Slate, filled in place): who got each target and carry, and each player's numbers in
+    every simulated game (slate.result, slate.first_td). It draws from its own random stream, so everything else
+    comes out exactly as without it.
+
     overtime=True plays overtime after a tied regulation (NFL rules since 2025: each team gets a possession, then the
     next score wins; the regular season's 10-minute period can end tied, a postseason game (`post`) plays 15-minute
     periods until someone scores). A start state in overtime has `ot` set, `clock` = seconds left in the period and
     `ot_poss0`/`ot_poss1` = whether that team has had its possession; `pos` = -1 with a kickoff pending is a coin
     toss."""
     rng = np.random.default_rng(seed)
+    if players is not None:
+        players.begin(n, seed)
     r = len(start)
     rid = np.repeat(np.arange(r), n)
 
@@ -282,6 +288,15 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             sfum = ip[o == 8]
             sfum = sfum[~td[sfum]]
             turn[sfum] = True
+            if players is not None:  # targets: completions, incompletions, interceptions (not sacks or scrambles)
+                thrown = (o == 0) | (o == 1) | (o == 3) | (o == 4) | (o == 5)
+                it = ip[thrown]
+                players.targets(a[it], ra[it], p[it], players.situation(y[it], dn[it], tg[it], ck[it]),
+                                comp[thrown], gain[it], td[it])
+                if len(isc):
+                    q_ = players.qb[ra[isc], p[isc]] >= 0
+                    players.carries(a[isc], ra[isc], p[isc], players.situation(y[isc], dn[isc], tg[isc], ck[isc]),
+                                    gain[isc], td[isc], kneel=q_)
             to = np.concatenate([fum, ii, sfum])
             new_yl[to] = tb.turnover_yl.sample(rng, tb.turnover_yl.cell(z=z[to]))
             # a strip sack and a scramble's fumble are turnovers; a scramble runs the clock like a run
@@ -310,6 +325,8 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             new_yl[fum] = tb.turnover_yl.sample(rng, tb.turnover_yl.cell(z=z[fum]))
             td[ir[o == 0]] = g[o == 0] >= y[ir[o == 0]]
             cat[ir] = 0
+            if players is not None:
+                players.carries(a[ir], ra[ir], p[ir], players.situation(y[ir], dn[ir], tg[ir], ck[ir]), g, td[ir])
 
         iu = np.flatnonzero(call == 2)
         turn[iu] = True
@@ -342,6 +359,9 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
 
         ik = np.flatnonzero(call == 4)
         gain[ik] = -1
+        if players is not None and len(ik):
+            players.carries(a[ik], ra[ik], p[ik], players.situation(y[ik], dn[ik], tg[ik], ck[ik]), gain[ik],
+                            np.zeros(len(ik), bool), kneel=np.ones(len(ik), bool))
         cat[ik] = 7
         cat[call == 5] = 8
 
@@ -478,6 +498,8 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
 
     if trace is not None:
         trace.update(first=snap1.reshape(r, n), first_pos=snap1_pos.reshape(r, n), dropbacks=drops.reshape(r, n, 2))
+    if players is not None:
+        players.finish()
     if drive:
         sh = (r, n)
         return {"result": result.reshape(sh), "plays": plays.reshape(sh), "used": (clock0 - clock).reshape(sh),

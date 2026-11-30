@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import pandas as pd
 
 from nflsim.players import data as PD
@@ -48,3 +49,42 @@ def test_pregame_shares_use_only_earlier_games_and_shrink_to_the_position():
     assert abs(pre.p_target[0] - 0.1) < 1e-9  # no history: the position's share
     assert abs(pre.p_target[1] - (9 + 3) / (30 + 30)) < 1e-9  # game 1 only: 9 of 30 targets, plus 30 at 10%
     assert abs(pre.p_target[2] - (18 + 3) / (60 + 30)) < 1e-9  # week 3's own zero targets aren't used for week 3
+
+
+def _slate_team(pos_list, qb_at=None):
+    from nflsim.players import tables as PT
+
+    O = len(PT.OUTCOMES)
+    d = pd.DataFrame({"player_id": [f"p{i}" for i in range(len(pos_list))], "pos": pos_list,
+                      "p_target": [0.0 if p == "QB" else 0.2 for p in pos_list],
+                      "p_carry": [0.1 if p == "QB" else 0.6 if p == "RB" else 0.02 for p in pos_list]})
+    for j in range(O):
+        d[f"prof{j}"] = 1.0 / O
+    d["qb"] = [i == qb_at for i in range(len(pos_list))]
+    return d
+
+
+@pytest.mark.slow
+def test_the_player_layer_assigns_plays_without_changing_the_game():
+    from nflsim.data import load
+    from nflsim.players.slate import Slate, STATS
+    from nflsim.sim import engine as E
+    from nflsim.sim.pregame import season_setup
+
+    ds = load()
+    tb = season_setup(ds, ds.current_season).tb
+    start = E.kickoff_start()
+    one = pd.DataFrame(index=["base"], columns=["QB", "RB", "WR", "TE"], data=1.0)
+    team = _slate_team(["QB", "RB", "WR", "WR", "TE"], qb_at=0)
+    y0, p0 = E.simulate(tb, start, 2000, seed=5, points=True)
+    sl = Slate.build([{0: team, 1: team}], one, one)
+    y1, p1 = E.simulate(tb, start, 2000, seed=5, points=True, players=sl)
+    assert np.array_equal(y0, y1) and np.array_equal(p0, p1)  # its own random stream
+    res = sl.result[0]
+    rec = res[:, :, :, STATS.index("rec_yds")].sum(2)
+    # the receivers' yards are the starter's, plus whatever a backup threw after he left (now and then a loss)
+    assert np.mean(np.abs(rec - y1[0]) < 1e-9) > 0.8 and np.mean(rec >= y1[0] - 1e-9) > 0.99
+    assert res[:, :, 0, STATS.index("targets")].sum() == 0  # the QB has no target share
+    assert (res[:, :, :, STATS.index("rec_td")].sum(2) + res[:, :, :, STATS.index("rush_td")].sum(2)).sum() > 0
+    first = sl.first_td[0]
+    assert ((first >= -1) & (first < 2 * sl.size)).all()

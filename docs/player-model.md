@@ -87,3 +87,25 @@ The shares are calibrated: by decile of predicted share on 2025, targets 0.221 p
 0.134 / 0.136, 0.086 / 0.083, 0.055 / 0.055; carries 0.398 / 0.402, 0.116 / 0.111. Situations matter for carries
 (QBs ×3.3 on 3rd and long: scrambles; RBs ×0.56) and little for targets at the position level (RBs ×0.87 on 3rd and
 long, TEs ×1.27 at the goal line); a player-level situational share (the 3rd-down back) is a possible later gain.
+
+## Step 3: the engine's player layer (2026-11-29)
+
+`engine.simulate(..., players=slate)` with a `players.slate.Slate` (each team's active players: target and carry
+weights per situation, target profiles, the starting QB, and `now_<stat>` for a game under way). Filled in place, like
+`trace`: `slate.result` (rows, n, 2, players, STATS: targets, receptions, rec_yds, rec_td, carries, rush_yds,
+rush_td) and `slate.first_td` (the first offensive touchdown's team and player, -1 none).
+
+- Assigned: every pass thrown (completion, incompletion, interception; not sacks) to a target, every run to a carrier,
+  kneels (and scrambles, when `tables.SCRAMBLES` is on) to the QB. Penalties that wipe out the play and sacks go to
+  nobody, as in the box score.
+- Its own random stream (`seed + 7919`): with the layer on, every team outcome (QB yards, points, clock) is identical
+  draw for draw, so nothing else changes and the QB calibration needs no re-check (the gains are still the team
+  tables').
+- The receivers' yards equal the starter's in ~91% of simulated games; in the rest a backup threw some too (usually
+  more yards for the receivers, now and then fewer: a backup's only completion can lose yards).
+- Cost: +28% simulator time (0.50 to 0.64 s for 2 x 4000 games; the stats are collected and added up once at the end:
+  `np.add.at` per snap made it +96%).
+
+`experiments/player_model/one_game.py <game_id>`: a past game from kickoff, each player's simulated numbers vs what he
+did. 2025_11_KC_DEN: 33-36 targets and 20-25 carries a team; Kelce 5.2 targets (his 2025 share ~16-18%; he had 13
+that day), Rice 65 receiving yards (10th-90th percentile 20-117; he had 38).
