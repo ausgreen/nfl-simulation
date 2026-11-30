@@ -33,6 +33,11 @@ OUTCOMES = ["incomplete"] + [f"gain {a}+" if b is None else f"gain {a}..{b - 1}"
                              for a, b in zip(GAIN_EDGES, GAIN_EDGES[1:] + (None,))]
 POS = ("WR", "TE", "RB", "QB")  # FBs count as RBs; anyone else (an OL tackle eligible) as "OTH"
 SITUATIONS = ("goal to go", "red zone", "3rd/4th long", "3rd/4th short", "two-minute", "base")
+# leaving a game, and the game-to-game spread of a player's role (experiments/player_model/exits.py: snap counts
+# 2016-2025, regulars on 50%+ of the snaps): per game, the chance he leaves (or is used much less) from a uniformly
+# random time on, and the sd of log(his share that game / his usual share). QBs have the engine's own exit hazard.
+EXIT_PER_GAME = {"WR": 0.134, "TE": 0.115, "RB": 0.119}
+ROLE_SD = {"WR": 0.179, "TE": 0.202, "RB": 0.205}
 
 
 @dataclass

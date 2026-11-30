@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .tables import OUTCOMES, SITUATIONS, GAIN_EDGES
+from .tables import EXIT_PER_GAME, GAIN_EDGES, OUTCOMES, ROLE_SD, SITUATIONS
 
 STATS = ["targets", "receptions", "rec_yds", "rec_td", "carries", "rush_yds", "rush_td"]
 TGT, REC, RECY, RECTD, CAR, RUSHY, RUSHTD = range(len(STATS))
@@ -36,6 +36,8 @@ class Slate:
     prof: np.ndarray  # (rows, 2, P, outcomes)
     qb: np.ndarray  # (rows, 2) the starting QB's index (-1: none listed)
     start: np.ndarray  # (rows, 2, P, stats)
+    exit_h: np.ndarray  # (rows, 2, P) chance of leaving over a whole game (tables.EXIT_PER_GAME; 0: out already gets 0 weights)
+    role_sd: np.ndarray  # (rows, 2, P) sd of the log role multiplier for the game (tables.ROLE_SD)
     result: np.ndarray | None = None
     first_td: np.ndarray | None = None
     seed_offset: int = field(default=7919)
@@ -45,7 +47,8 @@ class Slate:
         return self.tw.shape[-1]
 
     @classmethod
-    def build(cls, rows: list[dict], target_mult: pd.DataFrame, carry_mult: pd.DataFrame) -> "Slate":
+    def build(cls, rows: list[dict], target_mult: pd.DataFrame, carry_mult: pd.DataFrame,
+              exits: bool = True) -> "Slate":
         P = max(len(r[k]) for r in rows for k in (0, 1))
         S, O = len(SITUATIONS), len(OUTCOMES)
         R = len(rows)
@@ -53,6 +56,7 @@ class Slate:
         prof = np.full((R, 2, P, O), 1.0 / O)
         qb = np.full((R, 2), -1)
         start = np.zeros((R, 2, P, len(STATS)))
+        exit_h, role_sd = np.zeros((R, 2, P)), np.zeros((R, 2, P))
         ids, names = [], []
         for i, r in enumerate(rows):
             ids.append(tuple(list(r[k].player_id) for k in (0, 1)))
@@ -66,19 +70,36 @@ class Slate:
                     tw[i, k, s, :n] = d.p_target.to_numpy() * mt
                     cw[i, k, s, :n] = d.p_carry.to_numpy() * mc
                 prof[i, k, :n] = d[[f"prof{j}" for j in range(O)]].to_numpy()
+                exit_h[i, k, :n] = d.pos.map(EXIT_PER_GAME).fillna(0.0).to_numpy() if exits else 0.0
+                role_sd[i, k, :n] = d.pos.map(ROLE_SD).fillna(0.0).to_numpy() if exits else 0.0
+                if "out" in d:  # already out of this game: no more targets or carries
+                    tw[i, k, :, :n] *= ~d.out.fillna(False).to_numpy(bool)
+                    cw[i, k, :, :n] *= ~d.out.fillna(False).to_numpy(bool)
                 if "qb" in d and d.qb.any():
                     qb[i, k] = int(np.flatnonzero(d.qb.to_numpy())[0])
                 for j, c in enumerate(STATS):
                     if f"now_{c}" in d:
                         start[i, k, :n, j] = d[f"now_{c}"].fillna(0).to_numpy()
-        return cls(ids, names, tw, cw, prof, qb, start)
+        return cls(ids, names, tw, cw, prof, qb, start, exit_h, role_sd)
 
     # --- used by engine.simulate -------------------------------------------------------------------------------
 
-    def begin(self, n: int, seed: int) -> None:
+    def begin(self, n: int, seed: int, clock: np.ndarray) -> None:
+        """Before the first snap; clock: (rows * n) game seconds left at the start state."""
         R = self.tw.shape[0]
         self._n = n
         self.rng = np.random.default_rng(seed + self.seed_offset)  # its own stream: team outcomes don't change
+        # each simulated game: a role multiplier per player (mean 1), and when he leaves (game clock; -1: he stays).
+        # Exits come at a uniform time over a whole game, so from a state with c seconds left (he hasn't left yet) the
+        # chance he leaves is h c/3600 / (1 - h + h c/3600), at a uniform time over what's left.
+        sd = np.repeat(self.role_sd, n, axis=0)
+        self._role = np.exp(self.rng.normal(size=sd.shape) * sd - sd ** 2 / 2)
+        h = np.repeat(self.exit_h, n, axis=0)
+        c = np.clip(np.asarray(clock, float), 0, 3600)[:, None, None]
+        frac = c / 3600.0
+        p_left = h * frac / np.maximum(1 - h + h * frac, 1e-9)
+        leaves = self.rng.random(h.shape) < p_left
+        self._exit = np.where(leaves, self.rng.random(h.shape) * c, -1.0)
         self._shape = (R * n, 2, self.size, len(STATS))
         self._idx, self._w = [], []
         self._first = np.full(R * n, -1, dtype=np.int32)
@@ -107,23 +128,27 @@ class Slate:
         hit = td & (j >= 0) & (self._first[g] < 0)
         self._first[g[hit]] = team[hit] * self.size + j[hit]
 
-    def targets(self, g, row, team, sit, complete, gain, td) -> None:
-        """Passes thrown (completions, incompletions, interceptions) in games g (indices into rows * n)."""
+    def _on(self, g, team, ck) -> np.ndarray:
+        """(plays, P) each player's role multiplier, 0 once he has left."""
+        return self._role[g, team] * (ck[:, None] > self._exit[g, team])
+
+    def targets(self, g, row, team, sit, complete, gain, td, ck) -> None:
+        """Passes thrown (completions, incompletions, interceptions) in games g (indices into rows * n) at clock ck."""
         if not len(g):
             return
         oc = np.where(complete, 1 + np.searchsorted(_EDGES, gain, side="right"), 0)
-        w = self.tw[row, team, sit] * self.prof[row, team, :, oc]
+        w = self.tw[row, team, sit] * self.prof[row, team, :, oc] * self._on(g, team, ck)
         j = self._pick(w)
         ok = j >= 0
         g, team, j, complete, gain, td = g[ok], team[ok], j[ok], complete[ok], gain[ok], td[ok]
         self._add(g, team, j, {TGT: 1.0, REC: complete, RECY: np.where(complete, gain, 0.0), RECTD: complete & td})
         self._first_td(g, team, j, complete & td)
 
-    def carries(self, g, row, team, sit, gain, td, kneel=None) -> None:
-        """Runs (designed runs and scrambles; kneels are the QB's) in games g."""
+    def carries(self, g, row, team, sit, gain, td, ck, kneel=None) -> None:
+        """Runs (designed runs and scrambles; kneels are the QB's) in games g at clock ck."""
         if not len(g):
             return
-        j = self._pick(self.cw[row, team, sit])
+        j = self._pick(self.cw[row, team, sit] * self._on(g, team, ck))
         if kneel is not None:
             j = np.where(kneel, self.qb[row, team], j)
         ok = j >= 0
@@ -138,7 +163,7 @@ class Slate:
             else np.zeros(size)
         self.result = acc.reshape(R, n, 2, self.size, len(STATS)) + self.start[:, None]
         self.first_td = self._first.reshape(R, n)
-        del self._idx, self._w, self._first
+        del self._idx, self._w, self._first, self._role, self._exit
 
     # --- reading the results -----------------------------------------------------------------------------------
 

@@ -88,3 +88,20 @@ def test_the_player_layer_assigns_plays_without_changing_the_game():
     assert (res[:, :, :, STATS.index("rec_td")].sum(2) + res[:, :, :, STATS.index("rush_td")].sum(2)).sum() > 0
     first = sl.first_td[0]
     assert ((first >= -1) & (first < 2 * sl.size)).all()
+
+
+def test_exits_scale_with_the_time_left_and_an_out_player_gets_nothing():
+    from nflsim.players.slate import Slate
+
+    one = pd.DataFrame(index=["base"], columns=["QB", "RB", "WR", "TE"], data=1.0)
+    team = _slate_team(["QB", "RB", "WR"], qb_at=0)
+    sl = Slate.build([{0: team, 1: team}], one, one)
+    sl.exit_h[:] = 0.5
+    n = 20000
+    sl.begin(n, seed=1, clock=np.full(n, 1800.0))  # halftime, he hasn't left: leaves with .5 * .5 / (.5 + .25) = 1/3
+    left = sl._exit[:, 0, 1] >= 0
+    assert abs(left.mean() - 1 / 3) < 0.02 and (sl._exit[left, 0, 1] <= 1800).all()
+    assert abs(sl._role[:, 0, 1].mean() - 1.0) < 0.02  # the role multiplier averages 1
+    out = team.assign(out=[False, False, True])
+    sl2 = Slate.build([{0: out, 1: team}], one, one)
+    assert (sl2.tw[0, 0, :, 2] == 0).all() and (sl2.cw[0, 0, :, 2] == 0).all() and (sl2.tw[0, 1, :, 2] > 0).all()

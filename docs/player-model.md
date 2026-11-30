@@ -149,3 +149,34 @@ What's left, by size:
 
 Not graded against Kalshi yet: the history log only has the passing-yards and score markets. Recording Kalshi's
 receiving-yards and receptions prices (`KXNFLRECYDS`, `KXNFLREC`) has to start before that can happen.
+
+## Players leaving the game (2026-11-29)
+
+`tables.EXIT_PER_GAME`, `tables.ROLE_SD`, used by `Slate` (on by default; `Slate.build(..., exits=False)` turns them
+off). From snap counts 2016-2025 (`experiments/player_model/exits.py`): for regulars (50%+ of the snaps in earlier
+games), r = his share of the snaps in a game over his usual share, fit as a mixture: a full game (log r ~ Normal(0,
+s)) or leaving at a uniform time (r = U × that). Per game:
+
+| | leaves (or is used much less from some point on) | role spread s |
+|---|---|---|
+| WR | 13.4% | 0.18 |
+| TE | 11.5% | 0.20 |
+| RB | 11.9% | 0.21 |
+
+In each simulated game every WR, TE and RB gets a role multiplier (lognormal, mean 1) on his target and carry
+weights and, with that chance, a time he leaves (uniform over the game); after it his weight is 0, so the others get
+his targets and carries and the team's volume doesn't change. From a game under way with c seconds left, the chance is
+h c/3600 / (1 - h + h c/3600), over the time left; a player marked `out` (already left) gets no weight at all.
+
+Backtest, before -> after (pooled lines; baseline in brackets):
+
+| | 2025 Brier | 2025 log loss | 2024 Brier | 2024 log loss |
+|---|---|---|---|---|
+| receiving yards | 0.0808 -> 0.0808 (0.0905) | 0.2564 -> 0.2560 | 0.0823 -> 0.0824 (0.0913) | 0.2600 -> 0.2603 |
+| receptions | 0.0806 -> 0.0804 (0.0882) | 0.2585 -> 0.2559 | 0.0846 -> 0.0844 (0.0910) | 0.2742 -> 0.2708 |
+| rushing yards | 0.0412 -> 0.0409 (0.0465) | 0.1336 -> 0.1322 | 0.0429 -> 0.0425 (0.0483) | 0.1397 -> 0.1374 |
+
+Calibration at the top, 2025 (predicted -> actual, before / after): receptions 0.75 -> 0.68 / 0.71, 0.85 -> 0.79 /
+0.84; rushing 0.75 -> 0.67 / 0.71, 0.85 -> 0.78 / 0.84; receiving yards 0.75 -> 0.72 / 0.77, 0.85 -> 0.83 / 0.87
+(now a little cautious at the top). The middle (0.45 -> 0.41 receiving yards) is still high: the team model's pass
+volume (step 4, item 2).

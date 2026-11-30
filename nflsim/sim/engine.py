@@ -80,8 +80,6 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
     `ot_poss0`/`ot_poss1` = whether that team has had its possession; `pos` = -1 with a kickoff pending is a coin
     toss."""
     rng = np.random.default_rng(seed)
-    if players is not None:
-        players.begin(n, seed)
     r = len(start)
     rid = np.repeat(np.arange(r), n)
 
@@ -118,6 +116,8 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
     if (tp["form_sd"] > 0).any() or (tp["form_mean"] != 0).any():
         mult = mult * np.exp(tp["form_mean"][rid] + rng.normal(size=(r * n, 2)) * tp["form_sd"][rid])
     done = clock <= 0
+    if players is not None:
+        players.begin(n, seed, clock)
 
     def try_pts(mt, ck_):
         """Points from the try after a touchdown: an extra point, or two (go for it by the scorer's margin after
@@ -292,11 +292,11 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
                 thrown = (o == 0) | (o == 1) | (o == 3) | (o == 4) | (o == 5)
                 it = ip[thrown]
                 players.targets(a[it], ra[it], p[it], players.situation(y[it], dn[it], tg[it], ck[it]),
-                                comp[thrown], gain[it], td[it])
+                                comp[thrown], gain[it], td[it], ck[it])
                 if len(isc):
                     q_ = players.qb[ra[isc], p[isc]] >= 0
                     players.carries(a[isc], ra[isc], p[isc], players.situation(y[isc], dn[isc], tg[isc], ck[isc]),
-                                    gain[isc], td[isc], kneel=q_)
+                                    gain[isc], td[isc], ck[isc], kneel=q_)
             to = np.concatenate([fum, ii, sfum])
             new_yl[to] = tb.turnover_yl.sample(rng, tb.turnover_yl.cell(z=z[to]))
             # a strip sack and a scramble's fumble are turnovers; a scramble runs the clock like a run
@@ -326,7 +326,7 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             td[ir[o == 0]] = g[o == 0] >= y[ir[o == 0]]
             cat[ir] = 0
             if players is not None:
-                players.carries(a[ir], ra[ir], p[ir], players.situation(y[ir], dn[ir], tg[ir], ck[ir]), g, td[ir])
+                players.carries(a[ir], ra[ir], p[ir], players.situation(y[ir], dn[ir], tg[ir], ck[ir]), g, td[ir], ck[ir])
 
         iu = np.flatnonzero(call == 2)
         turn[iu] = True
@@ -361,7 +361,7 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
         gain[ik] = -1
         if players is not None and len(ik):
             players.carries(a[ik], ra[ik], p[ik], players.situation(y[ik], dn[ik], tg[ik], ck[ik]), gain[ik],
-                            np.zeros(len(ik), bool), kneel=np.ones(len(ik), bool))
+                            np.zeros(len(ik), bool), ck[ik], kneel=np.ones(len(ik), bool))
         cat[ik] = 7
         cat[call == 5] = 8
 
