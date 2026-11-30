@@ -275,3 +275,48 @@ def live_prices(games: list[dict], markets: list[dict] | None = None, scores: li
                 "ask": _num(m.get("yes_ask_dollars")), "bid": _num(m.get("yes_bid_dollars")),
                 "last": _num(m.get("last_price_dollars")), "ticker": m["ticker"]}
     return out
+
+
+# Kalshi's player markets beyond passing yards: series -> stat. Logged by the worker (Worker.props: "props" records in
+# the history) for grading the player model; not published, the pages don't show them yet.
+PLAYER_SERIES = {"KXNFLRECYDS": "rec_yds", "KXNFLREC": "receptions", "KXNFLRSHYDS": "rush_yds"}
+PLAYER_EVERY = 30.0  # seconds between REST fetches of them (without the WebSocket feed)
+_player_cache: dict = {"at": None, "markets": {}}
+
+
+def player_markets(every: float = PLAYER_EVERY) -> list[dict]:
+    """Open markets of every PLAYER_SERIES, re-fetched after `every` seconds; a series that fails keeps its last ones."""
+    c = _player_cache
+    if c["at"] is None or time.monotonic() - c["at"] >= every:
+        c["at"] = time.monotonic()
+        for series in PLAYER_SERIES:
+            try:
+                c["markets"][series] = fetch_markets(series)
+            except Exception:
+                pass
+    return [m for ms in c["markets"].values() for m in ms]
+
+
+def player_prices(games: list[dict], markets: list[dict] | None = None) -> dict:
+    """{event: {ticker: {"stat", "player", "team", "line", "bid", "ask", "last"}}} for the games on the scoreboard
+    (espn.games rows): every open receiving-yards, receptions and rushing-yards market, "line" the count it takes
+    ("Tetairoa McMillan: 130+ receiving yards": 130), prices in dollars."""
+    markets = player_markets() if markets is None else markets
+    out = {}
+    for m in markets:
+        series = m["event_ticker"].split("-", 1)[0]
+        if series not in PLAYER_SERIES or m.get("strike_type") != "greater" or _num(m.get("floor_strike")) is None:
+            continue
+        for g in games:
+            codes = _teams(m["event_ticker"], g["away"], g["home"])
+            if not codes:
+                continue
+            parts = m["ticker"].split("-")
+            code = max((c for c in codes if len(parts) > 2 and parts[2].startswith(c)), key=len, default=None)
+            out.setdefault(g["event"], {})[m["ticker"]] = {
+                "stat": PLAYER_SERIES[series], "player": m.get("title", "").split(":")[0].strip(),
+                "team": TO_NFLVERSE.get(code, code) if code else None, "line": round(_num(m["floor_strike"]) + 0.5),
+                "bid": _num(m.get("yes_bid_dollars")), "ask": _num(m.get("yes_ask_dollars")),
+                "last": _num(m.get("last_price_dollars"))}
+            break
+    return out

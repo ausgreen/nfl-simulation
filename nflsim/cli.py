@@ -106,15 +106,19 @@ def cmd_worker(ds, a):
         print(f"pushing updates on http://{a.host}:{hub.port}/events" +
               (f" (pages: http://{a.host}:{hub.port}/)" if a.publish == "local" else ""))
     wake = threading.Event()  # a jump in a game's Kalshi market: read the feed now
-    prices = None
+    prices = props = None
     if not a.replay:
-        prices, _ = kalshi_ws.price_source(log=ds.data_dir / "live" / "kalshi_ws", on_move=lambda ticker: wake.set())
+        from . import kalshi
+
+        prices, book = kalshi_ws.price_source(log=ds.data_dir / "live" / "kalshi_ws", on_move=lambda ticker: wake.set())
+        props = book.player_prices if book is not None else kalshi.player_prices
     procs = a.procs if a.procs is not None else min(8, os.cpu_count() or 1)
     print(f"simulating in {procs} process{'es' if procs > 1 else ''}")
     w = Worker(ds, pub, every=a.every, only=set(a.game) if a.game else None, prices=prices, procs=procs, wake=wake, feed=a.feed,
                history=None if a.replay else ds.data_dir / "live" / "history",
                refresh=None if a.replay else lambda: _refresh_data(ds), preds_every=None if a.replay else 3 * 3600.0,
                paper=None if a.replay else Paper(ds.data_dir / "live" / "paper"),
+               props=props,
                alerts=None if a.replay else Alerts(ds.data_dir / "live" / "alerts", **alert_config()))
     if a.once:
         w.start()

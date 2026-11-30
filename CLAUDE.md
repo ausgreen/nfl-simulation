@@ -94,6 +94,9 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   before its kickoff, and its final card) is also appended to
   `data/live/history/<UTC date>.jsonl.gz` (`Worker.history`, `read_history`; price records after a file's first list
   only the games that changed, `prices_at` fills them in; not in replays) for grading the model vs Kalshi.
+  Kalshi's receiving-yards, receptions and rushing-yards markets (`kalshi.PLAYER_SERIES`, on the WebSocket feed
+  with the rest) go into the same files as "props" records (`Worker.props`; per market, `props_at` replays them), for
+  grading the player model (branch `player-model`, docs/player-model.md); not published.
   `alerts.py`: a push notification (ntfy, `NTFY_TOPIC`) when the model and Kalshi disagree by 20+ points outside the
   quote on a whole-game market for 60 s and through a newer play, at most one per game per 10 min; a diagnostic for
   where the model fails to adapt, not a betting signal. Logged to `data/live/alerts/<UTC date>.jsonl`; not in replays

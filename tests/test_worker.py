@@ -11,7 +11,7 @@ import pytest
 
 from nflsim.hosted.publish import LocalDir, S3Compatible, max_age
 from nflsim.hosted.pages import render
-from nflsim.hosted.worker import CHART_PAGE, EDGES_PAGE, GAME_PAGE, PAGE, WATCH_PAGE, Worker, prices_at, read_history
+from nflsim.hosted.worker import CHART_PAGE, EDGES_PAGE, GAME_PAGE, PAGE, WATCH_PAGE, Worker, prices_at, props_at, read_history
 from nflsim.hosted import worker
 from nflsim.live import espn, feed
 
@@ -142,6 +142,27 @@ def test_prices_are_published_when_they_change(tmp_path, model, replay):
     assert len(state) == 1 and state[0]["card"]["event"] == POST and state[0]["card"]["qbs"]
     assert json.loads((tmp_path / "site" / "kalshi.json").read_text()) == {"1": stafford["1"]}
 
+
+
+def test_player_markets_are_logged_market_by_market(tmp_path, model, replay):
+    replay(SNAPSHOT)
+    m = lambda bid: {"stat": "rec_yds", "player": "Puka Nacua", "team": "LA", "line": 60, "bid": bid, "ask": 0.6, "last": None}
+    books = [{"1": {"A": m(0.5), "B": m(0.3)}}, {"1": {"A": m(0.5), "B": m(0.3)}}, {"1": {"A": m(0.52), "B": m(0.3)}},
+             {"1": {"A": m(0.52)}}]
+    w = _worker(tmp_path, model, [POST])
+    w.prices, w.prices_every, w.history = (lambda games: {}), 0.0, tmp_path / "history"
+    w.props = lambda games: books.pop(0)
+    w._logs = lambda g, now: True
+    w.start()
+    for _ in range(4):
+        w.tick()
+    (day,) = (tmp_path / "history").iterdir()
+    recs = [r for r in read_history(day) if r["kind"] == "props"]
+    assert [r.get("partial") for r in recs] == [None, True, True]  # the unchanged second tick logs nothing
+    assert recs[1]["prices"] == {"1": {"A": m(0.52)}} and recs[2]["prices"] == {} and recs[2]["gone"] == {"1": ["B"]}
+    assert [p for _, p in props_at(recs)] == [{"1": {"A": m(0.5), "B": m(0.3)}}, {"1": {"A": m(0.52), "B": m(0.3)}},
+                                             {"1": {"A": m(0.52)}}]
+    assert "props.json" not in w.publisher.puts  # logged, not published
 
 def test_history_only_around_games(tmp_path, model, replay):
     """The history has a game from `history_before` before kickoff, while in progress, and its final card (8 hours)."""

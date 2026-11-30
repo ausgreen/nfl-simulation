@@ -30,6 +30,12 @@ its kickoff (its current state is logged when it enters that window), and its fi
 clock, score, win chance, each QB's yards and line chances, the score distributions). A file's first "kalshi" record
 has every game's prices; later ones (with "partial": true) only the games whose prices changed, and "gone": the games
 no longer listed. `read_history` reads them back; `prices_at` replays the "kalshi" records into whole snapshots.
+With `props` too (e.g. kalshi_ws.Book.player_prices), Kalshi's receiving-yards, receptions and rushing-yards markets
+(kalshi.PLAYER_SERIES) go into the same files as {"t", "kind": "props", "prices": {event: {ticker: {"stat", "player",
+"team", "line", "bid", "ask", "last"}}}}, for the same games: a file's first record has them all, later ones
+("partial") only the markets that changed and "gone": {event: [tickers]} (~250 markets a game, most of them moving
+every few seconds: whole games would make the files several times larger); `props_at(records)` replays them. They
+aren't published.
 
 Data upkeep (both off unless set, as in replays and tests): with `refresh`, the stats, schedules and play-by-play are
 re-downloaded every `refresh_every` seconds while no game is on or about to start, and everything is recomputed from
@@ -104,6 +110,8 @@ class Worker:
     prices_every: float = 0.0  # 0: every tick, as often as the scoreboard is read
     priced: float | None = None  # wall clock of the last price fetch
     _logged: tuple[str, dict] | None = None  # (history file, prices) of the last "kalshi" record
+    props: Callable[[list], dict] | None = None  # games -> player-market prices (kalshi_ws.Book.player_prices); logged only
+    _props_logged: tuple[str, dict] | None = None  # ... of the last "props" record
     refresh: Callable[[], None] | None = None  # re-downloads stats, schedules and play-by-play (cli: nflverse)
     refresh_every: float = 86400.0
     refreshed: float | None = None  # wall clock of the last data refresh (default: when passing.csv was written)
@@ -186,6 +194,30 @@ class Worker:
                 return
             self.record("kalshi", t, prices=changed, partial=True, **({"gone": gone} if gone else {}))
         self._logged = (day, json.loads(json.dumps(quotes, default=_f)))
+
+    def _record_props(self, t: float, props: dict) -> None:
+        """A "props" record: every market in a file's first one, after that only the markets that changed."""
+        day = f"{datetime.fromtimestamp(t, timezone.utc):%Y-%m-%d}"
+        props = json.loads(json.dumps(props, default=_f))
+        if self._props_logged is None or self._props_logged[0] != day:
+            if not props:
+                return
+            self.record("props", t, prices=props)
+        else:
+            last = self._props_logged[1]
+            changed, gone = {}, {}
+            for ev in set(props) | set(last):
+                now_, before = props.get(ev, {}), last.get(ev, {})
+                diff = {k: v for k, v in now_.items() if before.get(k) != v}
+                left = sorted(k for k in before if k not in now_)
+                if diff:
+                    changed[ev] = diff
+                if left:
+                    gone[ev] = left
+            if not changed and not gone:
+                return
+            self.record("props", t, prices=changed, partial=True, **({"gone": gone} if gone else {}))
+        self._props_logged = (day, props)
 
     # --- the loop -----------------------------------------------------------------------------------------------
 
@@ -440,6 +472,13 @@ class Worker:
             except Exception as e:  # the page keeps the last prices
                 self.log(f"prices: {type(e).__name__}: {e}")
                 quotes = None
+            if self.props is not None and self.history is not None:
+                try:
+                    props = self.props(games)
+                    skip = {g["event"] for g in games if not self._logs(g, now)}
+                    self._record_props(now, {ev: v for ev, v in props.items() if ev not in skip})
+                except Exception as e:  # logging only: never stops the worker
+                    self.log(f"props: {type(e).__name__}: {e}")
             if self.paper is not None and quotes is not None:
                 try:
                     if self.paper.observe(now, cards, quotes):
@@ -579,6 +618,23 @@ def iter_history(path: Path | str):
 def read_history(path: Path | str) -> list[dict]:
     """The records of one history file (Worker.history), oldest first."""
     return list(iter_history(path))
+
+
+def props_at(records):
+    """(t, {event: {ticker: market}}) after each "props" record of read_history, partial records filled in."""
+    book: dict = {}
+    for r in records:
+        if r["kind"] != "props":
+            continue
+        if not r.get("partial"):
+            book = {}
+        for ev, tickers in (r.get("gone") or {}).items():
+            for k in tickers:
+                book.get(ev, {}).pop(k, None)
+        for ev, ms in r["prices"].items():
+            book.setdefault(ev, {}).update(ms)
+        book = {ev: ms for ev, ms in book.items() if ms}
+        yield r["t"], {ev: dict(ms) for ev, ms in book.items()}
 
 
 def prices_at(records: list[dict]):

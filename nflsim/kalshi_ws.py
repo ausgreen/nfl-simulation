@@ -99,7 +99,7 @@ def _mid(m: dict) -> float | None:
 
 
 class Book:
-    """Kalshi's open NFL markets (kalshi.SERIES and SCORE_SERIES), kept current from the WebSocket in a background
+    """Kalshi's open NFL markets (kalshi.SERIES, SCORE_SERIES and PLAYER_SERIES), kept current from the WebSocket in a background
     thread: a REST listing first (re-read every `relist` seconds for new and closed markets; prices already updated
     by the feed are kept), then every ticker message. `live_prices(games)` is kalshi.live_prices over it, a drop-in
     for the worker's and the local app's `prices`. With `log` (a directory), every ticker and trade message is also
@@ -133,7 +133,8 @@ class Book:
         """Re-read the open markets over REST; True if the set of tickers changed."""
         from . import kalshi
 
-        fresh = {m["ticker"]: m for s in (kalshi.SERIES, *kalshi.SCORE_SERIES) for m in kalshi.fetch_markets(s)}
+        fresh = {m["ticker"]: m for s in (kalshi.SERIES, *kalshi.SCORE_SERIES, *kalshi.PLAYER_SERIES)
+                 for m in kalshi.fetch_markets(s)}
         with self.lock:
             changed = fresh.keys() != self.markets.keys()
             self.markets = {t: self.markets.get(t, m) for t, m in fresh.items()}
@@ -173,6 +174,16 @@ class Book:
         passing = [m for m in ms if m["ticker"].startswith(kalshi.SERIES + "-")]
         scores = [m for m in ms if m["ticker"].split("-", 1)[0] in kalshi.SCORE_SERIES]
         return kalshi.live_prices(games, passing, scores)
+
+    def player_prices(self, games: list[dict]) -> dict:
+        """kalshi.player_prices over the book (REST if the feed stopped)."""
+        from . import kalshi
+
+        if self._thread is not None and not self._thread.is_alive():
+            return kalshi.player_prices(games)
+        with self.lock:
+            ms = [dict(m) for t, m in self.markets.items() if t.split("-", 1)[0] in kalshi.PLAYER_SERIES]
+        return kalshi.player_prices(games, ms)
 
     def _write(self, msg: dict, every: float = 5.0) -> None:
         """Buffer the message; every `every` seconds append the buffer to the day's file as one gzip member, so the

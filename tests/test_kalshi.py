@@ -60,3 +60,21 @@ def test_a_qbs_team_comes_from_his_markets_ticker():
     assert kalshi._market_team("KXNFLPASSYDS-26OCT26DALPHI-PHITMCKEE10-200", "KXNFLPASSYDS-26OCT26DALPHI", games) == "PHI"
     assert kalshi._market_team("KXNFLPASSYDS-26OCT26NYGLAR-LARMSTAFFORD9-250", "KXNFLPASSYDS-26OCT26NYGLAR", games) == "LA"
     assert kalshi._market_team("KXNFLPASSYDS-26OCT26DALPHI", "KXNFLPASSYDS-26OCT26DALPHI", games) is None
+
+
+def test_player_prices_by_game_with_the_team_and_the_line():
+    from nflsim import kalshi
+
+    games = [{"event": "1", "away": "CAR", "home": "TB"}, {"event": "2", "away": "LV", "home": "CLE"}]
+    mk = lambda t, title, x, et="KXNFLRECYDS-26NOV30CARTB": {"ticker": t, "event_ticker": et, "title": title,
+                                                           "floor_strike": x, "strike_type": "greater",
+                                                           "yes_bid_dollars": "0.0300", "yes_ask_dollars": "0.0700",
+                                                           "last_price_dollars": "0.0000"}
+    p = kalshi.player_prices(games, [
+        mk("KXNFLRECYDS-26NOV30CARTB-CARTMCMILLAN4-130", "Tetairoa McMillan: 130+ receiving yards", 129.5),
+        mk("KXNFLRSHYDS-26NOV29LVCLE-CLEKCONCEPCION1-25", "KC Concepcion Jr.: 25+ rushing yards", 24.5,
+           "KXNFLRSHYDS-26NOV29LVCLE"),
+        mk("KXNFLPASSYDS-26NOV30CARTB-CARBYOUNG9-200", "Bryce Young: 200+", 199.5, "KXNFLPASSYDS-26NOV30CARTB")])
+    assert p["1"] == {"KXNFLRECYDS-26NOV30CARTB-CARTMCMILLAN4-130": {
+        "stat": "rec_yds", "player": "Tetairoa McMillan", "team": "CAR", "line": 130, "bid": 0.03, "ask": 0.07, "last": 0.0}}
+    assert p["2"]["KXNFLRSHYDS-26NOV29LVCLE-CLEKCONCEPCION1-25"]["stat"] == "rush_yds"  # passing yards aren't in it
