@@ -72,6 +72,17 @@ def active(ds: Dataset, seasons) -> pd.DataFrame:
     return out.drop_duplicates(["game_id", "player_id"])
 
 
+def carry_plays(plays: pd.DataFrame) -> pd.Series:
+    """The runs that count toward carry shares: designed runs (kneels are the QB's in the engine), and scrambles too
+    unless the simulator has them as a dropback outcome (sim.tables.SCRAMBLES), when the engine gives them to the QB."""
+    from ..sim import tables as T
+
+    m = (plays.rush_attempt == 1) & plays.rusher_player_id.notna() & (plays.play_type == "run")
+    if T.SCRAMBLES:
+        m &= plays.qb_dropback != 1
+    return m
+
+
 def situation(p: pd.DataFrame) -> np.ndarray:
     """Each play's situation (SITUATIONS), first match wins."""
     yl, down, togo = p.yardline_100.values, p.down.values, p.ydstogo.values
@@ -110,7 +121,7 @@ def frame(ds: Dataset, seasons, plays: pd.DataFrame) -> pd.DataFrame:
     g = plays[["game_id", "season", "week"]].drop_duplicates("game_id")
     act = act.merge(g, on="game_id")
     tgt = plays[(plays.pass_attempt == 1) & (plays.sack != 1) & plays.receiver_player_id.notna()]
-    run = plays[(plays.rush_attempt == 1) & plays.rusher_player_id.notna() & (plays.play_type == "run")]  # kneels: the engine gives them to the QB
+    run = plays[carry_plays(plays)]
     oc = pd.get_dummies(pd.Categorical(outcome(tgt), categories=range(len(OUTCOMES)))).astype(float)
     oc.columns = [f"o{i}" for i in range(len(OUTCOMES))]
     oc.index = tgt.index
@@ -183,7 +194,7 @@ def fit_situations(plays: pd.DataFrame, pre: pd.DataFrame, k: float = 50.0) -> t
     out = []
     for kind, mask, who, share in (("target", (plays.pass_attempt == 1) & (plays.sack != 1) & plays.receiver_player_id.notna(),
                                     "receiver_player_id", "p_target"),
-                                   ("carry", (plays.rush_attempt == 1) & plays.rusher_player_id.notna() & (plays.play_type == "run"),
+                                   ("carry", carry_plays(plays),
                                     "rusher_player_id", "p_carry")):
         x = plays[mask]
         x = x.assign(sit=situation(x))

@@ -209,3 +209,23 @@ The receiving yards left over come from the QB model: v3's expected passing yard
 seasons (2024: 229.7 vs 225.3 actual; 2025: 226.0 vs 218.5), and the simulator is anchored to them. That's v3's to fix
 (or a sign of 2025's passing decline), not the player layer's. QB rushing yards are still low (2025: 11.5 vs 14.6 a
 game with the carries right): his runs get the team's run gains, and scrambles gain more (`tables.SCRAMBLES`).
+
+## Scrambles as a dropback outcome (`tables.SCRAMBLES`), with the player layer (2026-11-29)
+
+`backtest.py SEASON --scrambles` (tables refit, games anchored again) vs `--anchor` (same anchoring, switch off);
+`compare.py SEASON _base _scr`. With it on, carry shares leave scrambles out (`tables.carry_plays`): the engine gives
+every scramble to the QB.
+
+| | 2025 off / on (actual) | 2024 off / on (actual) |
+|---|---|---|
+| QB rushing yards a game | 11.9 / 15.7 (15.5) | 12.7 / 14.9 (17.3) |
+| QB carries a game | 3.57 / 3.44 (3.46) | 3.70 / 3.41 (3.64) |
+| QB rushing lines, Brier | 0.0687 -> 0.0678 (on better in 76% of game resamples) | 0.0754 -> 0.0745 (80%) |
+| other players' rushing lines | 0.03081 -> 0.03086 (34%) | 0.03142 -> 0.03151 (17%) |
+| receiving-yards lines | 0.06864 -> 0.06859 (89%) | 0.06991 -> 0.06990 (57%) |
+| receptions lines | 0.07266 -> 0.07307 (0%) | 0.07581 -> 0.07599 (0%) |
+| QB passing lines | 0.12195 -> 0.12155 | 0.12790 -> 0.12783 |
+
+It fixes QB rushing, and QB passing lines don't get worse, but receptions get a little worse in every resample of
+both seasons: completions rise by 0.3-0.4 a team-game (21.4 vs 20.5 actual in 2025, 21.5 vs 21.2 in 2024), on top of
+a count that was already a little high. Left off for now; the next thing to find is why the switch adds completions.

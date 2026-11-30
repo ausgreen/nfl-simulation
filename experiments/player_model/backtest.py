@@ -20,13 +20,32 @@ LINES = {"rec_yds": (10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150),
 OUT = Path("data/live/analysis/player_model")
 
 ap = argparse.ArgumentParser(); ap.add_argument("season", type=int, nargs="?", default=2025); ap.add_argument("--n", type=int, default=2000)
+ap.add_argument("--label", default="", help="written as bt_<SEASON><label>.parquet")
+ap.add_argument("--scrambles", action="store_true", help="sim.tables.SCRAMBLES on (refits the tables)")
+ap.add_argument("--anchor", action="store_true", help="anchor the games now instead of reading an_<SEASON>_cur")
 a = ap.parse_args()
+if a.scrambles:
+    from nflsim.sim import tables as T_
+    T_.SCRAMBLES = True
 S = a.season
 t0 = time.time()
 ds = load()
 starters = PG.starters_map(ds)
-su = PG.season_setup(ds, S, starters)
-an = pd.read_parquet(f"data/live/analysis/model_improve/an_{S}_cur.parquet")
+su = PG.season_setup(ds, S, starters, cache=not a.scrambles, log=lambda *_: None)
+if a.anchor or a.scrambles:  # as experiments/model_improve/anchor_save.py
+    wf = pd.read_parquet("data/live/analysis/model_improve/wf_base.parquet", columns=["game_id", "player_id", "mu"])
+    mu = {(g, p): m for g, p, m in wf.itertuples(index=False)}
+    sch = PG.implied(pd.read_csv("data/nflverse/schedules.csv")); sch = sch[sch.game_id.str.startswith(str(S))].set_index("game_id")
+    pb = pd.read_parquet(f"data/nflverse/pbp_sim/pbp_{S}.parquet", columns=["game_id", "home_team", "away_team", "season_type"])
+    gl = []
+    for gid, g in pb[pb.season_type == "REG"].groupby("game_id"):
+        h, aw = g.home_team.iloc[0], g.away_team.iloc[0]
+        s0, s1 = starters.get((gid, h)), starters.get((gid, aw))
+        if (gid, s0) in mu and (gid, s1) in mu and gid in sch.index:
+            gl.append(dict(game_id=gid, home=h, away=aw, mu0=mu[(gid, s0)], mu1=mu[(gid, s1)], imp0=sch.imp0[gid], imp1=sch.imp1[gid]))
+    an = PG.game_params(su, pd.DataFrame(gl), n=500)
+else:
+    an = pd.read_parquet(f"data/live/analysis/model_improve/an_{S}_cur.parquet")
 plays = PD.plays(ds, range(S - 6, S + 1))
 f = PT.frame(ds, range(S - 6, S + 1), plays)
 pre = PT.pregame(f, PT.priors(f[f.season < S]))
@@ -46,17 +65,23 @@ def team_players(gid, team):
     return d.reset_index(drop=True)
 
 
-rows = []
+rows, qrows = [], []
 CH = 12  # games per simulate call
 for i in range(0, len(an), CH):
     part = an.iloc[i:i + CH]
     teams = [{0: team_players(g, home.home_team[g]), 1: team_players(g, home.away_team[g])} for g in part.game_id]
     ko = PG.kickoff_frame(part)  # each team receiving first: rows 0..k-1, then k..2k-1
     sl = Slate.build(teams + teams, mt, mc, no_target=no_target)
-    E.simulate(su.tb, ko, a.n // 2, seed=11, points=True, players=sl)
+    yq, _ = E.simulate(su.tb, ko, a.n // 2, seed=11, points=True, players=sl)
     k = len(part)
     for j, gid in enumerate(part.game_id):
         res = np.concatenate([sl.result[j], sl.result[k + j]])  # (n, 2, P, stats)
+        yy = np.concatenate([yq[j], yq[k + j]])
+        for side, t in ((0, home.home_team[gid]), (1, home.away_team[gid])):
+            q = starters.get((gid, t))
+            if q is not None:
+                qrows.append({"game_id": gid, "player_id": q, "mean_pass_yds": yy[:, side].mean(),
+                              **{f"p_pass_{L}": float(np.mean(yy[:, side] >= L)) for L in PG.LINES}})
         for side in (0, 1):
             d = teams[j][side]
             for p, pid in enumerate(d.player_id):
@@ -95,5 +120,9 @@ for pid, h in hist.groupby("player_id"):
             for L in ls:
                 R.loc[key[(g, pid)], f"b_{stat}_{L}"] = (np.sum(v >= L) + 0.5) / (len(v) + 1)  # shrunk a little off 0/1
 OUT.mkdir(parents=True, exist_ok=True)
-R.to_parquet(OUT / f"bt_{S}.parquet")
+R.to_parquet(OUT / f"bt_{S}{a.label}.parquet")
+pas = pd.read_csv("data/nflverse/passing.csv"); pas = pas[(pas.season == S) & (pas.season_type == "REG")]
+Q = pd.DataFrame(qrows).merge(pas[["game_id", "player_id", "passing_yards"]].rename(columns={"passing_yards": "act_pass_yds"}),
+                              on=["game_id", "player_id"], how="left")
+Q.to_parquet(OUT / f"qb_{S}{a.label}.parquet")
 print(f"{len(R)} player-games, done {time.time() - t0:.0f} s")
