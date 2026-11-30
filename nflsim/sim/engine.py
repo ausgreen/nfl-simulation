@@ -292,7 +292,7 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
                 thrown = (o == 0) | (o == 1) | (o == 3) | (o == 4) | (o == 5)
                 it = ip[thrown]
                 players.targets(a[it], ra[it], p[it], players.situation(y[it], dn[it], tg[it], ck[it]),
-                                comp[thrown], gain[it], td[it], ck[it])
+                                comp[thrown], gain[it], td[it], ck[it], ((o == 3) | (o == 4))[thrown])
                 if len(isc):
                     q_ = players.qb[ra[isc], p[isc]] >= 0
                     players.carries(a[isc], ra[isc], p[isc], players.situation(y[isc], dn[isc], tg[isc], ck[isc]),

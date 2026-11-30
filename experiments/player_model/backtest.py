@@ -31,11 +31,12 @@ plays = PD.plays(ds, range(S - 6, S + 1))
 f = PT.frame(ds, range(S - 6, S + 1), plays)
 pre = PT.pregame(f, PT.priors(f[f.season < S]))
 mt, mc = PT.fit_situations(plays[plays.season.between(S - 5, S - 1)], pre[pre.season.between(S - 5, S - 1)])
+no_target = PT.fit_no_target(plays[plays.season.between(S - 5, S - 1)])
 act = PD.player_games(plays[plays.season == S]).set_index(["game_id", "player_id"])
 pbp_g = plays[plays.season == S][["game_id", "posteam"]].drop_duplicates()
 home = pd.read_parquet(f"data/nflverse/pbp_sim/pbp_{S}.parquet", columns=["game_id", "home_team", "away_team"]).drop_duplicates("game_id").set_index("game_id")
 an = an[an.game_id.isin(home.index)].reset_index(drop=True)
-print(f"set-up {time.time() - t0:.0f} s, {len(an)} games", flush=True)
+print(f"set-up {time.time() - t0:.0f} s, {len(an)} games; no receiver: {no_target[0]:.1%} of incompletions, {no_target[1]:.1%} of interceptions", flush=True)
 
 
 def team_players(gid, team):
@@ -51,7 +52,7 @@ for i in range(0, len(an), CH):
     part = an.iloc[i:i + CH]
     teams = [{0: team_players(g, home.home_team[g]), 1: team_players(g, home.away_team[g])} for g in part.game_id]
     ko = PG.kickoff_frame(part)  # each team receiving first: rows 0..k-1, then k..2k-1
-    sl = Slate.build(teams + teams, mt, mc)
+    sl = Slate.build(teams + teams, mt, mc, no_target=no_target)
     E.simulate(su.tb, ko, a.n // 2, seed=11, points=True, players=sl)
     k = len(part)
     for j, gid in enumerate(part.game_id):

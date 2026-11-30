@@ -25,6 +25,7 @@ from .tables import EXIT_PER_GAME, GAIN_EDGES, OUTCOMES, ROLE_SD, SITUATIONS
 STATS = ["targets", "receptions", "rec_yds", "rec_td", "carries", "rush_yds", "rush_td"]
 TGT, REC, RECY, RECTD, CAR, RUSHY, RUSHTD = range(len(STATS))
 _EDGES = np.array(GAIN_EDGES[1:])
+GROUPS = ("WR", "TE", "RB", "QB", "OTH")
 
 
 @dataclass
@@ -38,6 +39,8 @@ class Slate:
     start: np.ndarray  # (rows, 2, P, stats)
     exit_h: np.ndarray  # (rows, 2, P) chance of leaving over a whole game (tables.EXIT_PER_GAME; 0: out already gets 0 weights)
     role_sd: np.ndarray  # (rows, 2, P) sd of the log role multiplier for the game (tables.ROLE_SD)
+    no_target: tuple = (0.127, 0.02)  # chance an incompletion / interception has no receiver (tables.fit_no_target)
+    group: np.ndarray | None = None  # (rows, 2, P) position group (GROUPS): who takes over a player who left
     result: np.ndarray | None = None
     first_td: np.ndarray | None = None
     seed_offset: int = field(default=7919)
@@ -48,7 +51,7 @@ class Slate:
 
     @classmethod
     def build(cls, rows: list[dict], target_mult: pd.DataFrame, carry_mult: pd.DataFrame,
-              exits: bool = True) -> "Slate":
+              exits: bool = True, no_target: tuple = (0.127, 0.02)) -> "Slate":
         P = max(len(r[k]) for r in rows for k in (0, 1))
         S, O = len(SITUATIONS), len(OUTCOMES)
         R = len(rows)
@@ -80,7 +83,11 @@ class Slate:
                 for j, c in enumerate(STATS):
                     if f"now_{c}" in d:
                         start[i, k, :n, j] = d[f"now_{c}"].fillna(0).to_numpy()
-        return cls(ids, names, tw, cw, prof, qb, start, exit_h, role_sd)
+        group = np.full((R, 2, P), len(GROUPS) - 1)
+        for i, r in enumerate(rows):
+            for k in (0, 1):
+                group[i, k, :len(r[k])] = r[k].pos.map({g: j for j, g in enumerate(GROUPS)}).fillna(len(GROUPS) - 1).to_numpy()
+        return cls(ids, names, tw, cw, prof, qb, start, exit_h, role_sd, tuple(no_target), group)
 
     # --- used by engine.simulate -------------------------------------------------------------------------------
 
@@ -128,16 +135,31 @@ class Slate:
         hit = td & (j >= 0) & (self._first[g] < 0)
         self._first[g[hit]] = team[hit] * self.size + j[hit]
 
-    def _on(self, g, team, ck) -> np.ndarray:
-        """(plays, P) each player's role multiplier, 0 once he has left."""
-        return self._role[g, team] * (ck[:, None] > self._exit[g, team])
+    def _weights(self, w, g, row, team, ck) -> np.ndarray:
+        """(plays, P) weights w with each player's role multiplier, 0 once he has left; a player who left hands his
+        weight to the rest of his position group (an RB's carries to the other RBs, not the QB), if any are left."""
+        w = w * self._role[g, team]
+        on = ck[:, None] > self._exit[g, team]
+        if on.all():
+            return w
+        oh = np.eye(len(GROUPS))[self.group[row, team]]  # (plays, P, groups)
+        before = np.einsum("pj,pjg->pg", w, oh)
+        after = np.einsum("pj,pjg->pg", w * on, oh)
+        scale = np.where(after > 0, before / np.maximum(after, 1e-12), 0.0)
+        return w * on * np.einsum("pjg,pg->pj", oh, scale)
 
-    def targets(self, g, row, team, sit, complete, gain, td, ck) -> None:
-        """Passes thrown (completions, incompletions, interceptions) in games g (indices into rows * n) at clock ck."""
+    def targets(self, g, row, team, sit, complete, gain, td, ck, picked) -> None:
+        """Passes thrown (completions, incompletions, interceptions: `picked`) in games g (indices into rows * n) at
+        clock ck. Some incompletions and interceptions had no receiver (`no_target`): nobody's target."""
+        if not len(g):
+            return
+        u = self.rng.random(len(g))
+        keep = complete | (u >= np.where(picked, self.no_target[1], self.no_target[0]))
+        g, row, team, sit, complete, gain, td, ck = (v[keep] for v in (g, row, team, sit, complete, gain, td, ck))
         if not len(g):
             return
         oc = np.where(complete, 1 + np.searchsorted(_EDGES, gain, side="right"), 0)
-        w = self.tw[row, team, sit] * self.prof[row, team, :, oc] * self._on(g, team, ck)
+        w = self._weights(self.tw[row, team, sit], g, row, team, ck) * self.prof[row, team, :, oc]
         j = self._pick(w)
         ok = j >= 0
         g, team, j, complete, gain, td = g[ok], team[ok], j[ok], complete[ok], gain[ok], td[ok]
@@ -148,7 +170,7 @@ class Slate:
         """Runs (designed runs and scrambles; kneels are the QB's) in games g at clock ck."""
         if not len(g):
             return
-        j = self._pick(self.cw[row, team, sit] * self._on(g, team, ck))
+        j = self._pick(self._weights(self.cw[row, team, sit], g, row, team, ck))
         if kneel is not None:
             j = np.where(kneel, self.qb[row, team], j)
         ok = j >= 0

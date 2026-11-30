@@ -110,7 +110,7 @@ def frame(ds: Dataset, seasons, plays: pd.DataFrame) -> pd.DataFrame:
     g = plays[["game_id", "season", "week"]].drop_duplicates("game_id")
     act = act.merge(g, on="game_id")
     tgt = plays[(plays.pass_attempt == 1) & (plays.sack != 1) & plays.receiver_player_id.notna()]
-    run = plays[(plays.rush_attempt == 1) & plays.rusher_player_id.notna()]
+    run = plays[(plays.rush_attempt == 1) & plays.rusher_player_id.notna() & (plays.play_type == "run")]  # kneels: the engine gives them to the QB
     oc = pd.get_dummies(pd.Categorical(outcome(tgt), categories=range(len(OUTCOMES)))).astype(float)
     oc.columns = [f"o{i}" for i in range(len(OUTCOMES))]
     oc.index = tgt.index
@@ -165,13 +165,25 @@ def pregame(f: pd.DataFrame, pri: dict, prm: Params = Params()) -> pd.DataFrame:
     return f
 
 
+def fit_no_target(plays: pd.DataFrame) -> tuple[float, float]:
+    """The chance an incompletion / an interception has no intended receiver (throwaways, batted balls): not a target
+    in the box score. 2024-2025: 12.5-12.9% of incompletions, 1-3% of interceptions."""
+    t = plays[(plays.pass_attempt == 1) & (plays.sack != 1) & (plays.play_type == "pass")]
+    if "qb_scramble" in t:
+        t = t[t.qb_scramble != 1]
+    none = t.receiver_player_id.isna()
+    inc = (t.complete_pass != 1) & (t.interception != 1)
+    it = t.interception == 1
+    return float(none[inc].mean()), float(none[it].mean()) if it.any() else 0.0
+
+
 def fit_situations(plays: pd.DataFrame, pre: pd.DataFrame, k: float = 50.0) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(target, carry) multipliers per position x situation: actual over expected from the pregame shares alone, each
     with `k` pseudo-plays at 1 (a rare position-situation, e.g. a punter's fake, stays near 1)."""
     out = []
     for kind, mask, who, share in (("target", (plays.pass_attempt == 1) & (plays.sack != 1) & plays.receiver_player_id.notna(),
                                     "receiver_player_id", "p_target"),
-                                   ("carry", (plays.rush_attempt == 1) & plays.rusher_player_id.notna(),
+                                   ("carry", (plays.rush_attempt == 1) & plays.rusher_player_id.notna() & (plays.play_type == "run"),
                                     "rusher_player_id", "p_carry")):
         x = plays[mask]
         x = x.assign(sit=situation(x))

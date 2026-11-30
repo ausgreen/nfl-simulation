@@ -180,3 +180,32 @@ Calibration at the top, 2025 (predicted -> actual, before / after): receptions 0
 0.84; rushing 0.75 -> 0.67 / 0.71, 0.85 -> 0.78 / 0.84; receiving yards 0.75 -> 0.72 / 0.77, 0.85 -> 0.83 / 0.87
 (now a little cautious at the top). The middle (0.45 -> 0.41 receiving yards) is still high: the team model's pass
 volume (step 4, item 2).
+
+## Pass volume: throwaways, not the team model (2026-11-29)
+
+Step 4's 4-7% extra targets were mostly the player layer's: every simulated incompletion and interception got a
+receiver, but 11-13% of real incompletions (throwaways, batted balls) and ~2% of interceptions have none, so they
+aren't targets. Real teams threw 32.6 passes a game in 2024 and 31.9 in 2025; the simulator throws ~32.5, so the team
+model's pass volume is right in 2024 and ~2% high in 2025. `tables.fit_no_target` (fit on the 5 seasons before:
+11.0-11.4% of incompletions, 1.9-2.0% of interceptions) and `Slate(no_target=...)` drop those targets; yards don't
+change.
+
+Two more fixes found on the way:
+
+- A player who leaves hands his weight to the rest of his position group (another RB, WR or TE; to the team only if
+  none is left). Spread over the whole team, an RB's exit gave the QB his carries: QB carries went 3.7 -> 4.0 a game.
+- Carry shares are fit on runs only: the engine gives kneels to the QB directly, and counting them in his share as
+  well put QB carries 12% high.
+
+Per team-game, simulated / actual:
+
+| | targets | carries | QB carries | receiving yards |
+|---|---|---|---|---|
+| 2025, before | 32.5 / 30.3 | 27.1 / 26.8 | 3.68 / 3.29 | 232.9 / 223.2 |
+| 2025, after | 31.3 / 30.3 | 27.1 / 26.8 | 3.42 / 3.32 | 233.0 / 223.3 |
+| 2024, after | 31.3 / 31.1 | 27.3 / 26.9 | 3.56 / 3.50 | 236.6 / 231.5 |
+
+The receiving yards left over come from the QB model: v3's expected passing yards for the starters ran high in both
+seasons (2024: 229.7 vs 225.3 actual; 2025: 226.0 vs 218.5), and the simulator is anchored to them. That's v3's to fix
+(or a sign of 2025's passing decline), not the player layer's. QB rushing yards are still low (2025: 11.5 vs 14.6 a
+game with the carries right): his runs get the team's run gains, and scrambles gain more (`tables.SCRAMBLES`).
