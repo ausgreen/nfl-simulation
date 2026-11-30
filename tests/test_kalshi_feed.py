@@ -60,6 +60,17 @@ def test_a_score_puts_a_kickoff_to_the_other_team_next():
     assert s["clock"] == 3 * 900 + 14 * 60 + 45 and s["last_play"] == "T.Smack extra point is GOOD."
 
 
+
+def test_a_penalty_on_the_opening_kickoff_still_sets_the_2nd_half_receiver():
+    # 2026-11-22 JAX @ NYG: the opening kickoff (NYG's) drew a penalty, so its play type is "penalty"; the first
+    # "kickoff" was JAX's after a field goal, which gave JAX the 2nd-half kickoff and its Q3 chances 15 points too many
+    plays = [_play(1, 1, "15:00", "penalty", HOME, "D.Zvada kicks off from NYG 35 to the JAX 4. A.Abdullah return for 47 yards. Penalty: holding."),
+             _play(2, 1, "14:50", "rush", AWAY, "B.Tuten rush to the left for 1 yard to the NYG 43.", down=1, yfd=10),
+             _play(3, 1, "12:00", "field_goal", AWAY, "C.Little 40 yard field goal attempt is GOOD.", away=3),
+             _play(4, 1, "11:58", "kickoff", AWAY, "C.Little kicks off from JAX 30 to the NYG 4. X.Gipson return for 22 yards to NYG 26.", away=3)]
+    s = KF.game_state(_base(), M, {}, _stats(plays))
+    assert s["h2_receiver"] == 0  # NYG (home) kicked off first, so it receives in the 2nd half
+
 def test_no_plays_yet_falls_back_to_espn():
     # ESPN says the game is under way but Kalshi's feed has no plays: the callers catch this and use ESPN's state
     import pytest

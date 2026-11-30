@@ -33,6 +33,7 @@ _YDS = re.compile(r" for (?:(-?\d+) yards?|no gain|a loss of (\d+) yards?)")
 _LATERAL = re.compile(r"Lateral to .+?(?= for )( for (?:(-?\d+) yards?|no gain|a loss of (\d+) yards?))")
 _PASSER = re.compile(r"^([A-Z][A-Za-z'.\-]*\.\s?[A-Z][A-Za-z'\-]+) (?:pass|incomplete pass|sacked)\b")
 _SPOT = re.compile(r"(?:to|at) (?:the )?([A-Z]{2,3}) (\d{1,2})\b")
+_KICKS_OFF = re.compile(r"\bkicks (?:off|onside)\b")  # a kickoff whatever its play type (a penalty on it: "penalty")
 QUIET = {"defensive_time_out", "offense_time_out", "two_minute_warning", "end_of_period", "end_of_quarter"}
 
 
@@ -189,7 +190,7 @@ def game_state(s: dict, m: dict, details: dict, game_stats: dict) -> dict:
     passers, latest = passing(ps, side)
     s["passers"] = {teams[k]: v for k, v in passers.items()}
     s["last_passer"] = {teams[k]: v for k, v in latest.items()}
-    kicks = [p for p in ps if p["play_type"] in ("kickoff", "onside_kickoff")]
+    kicks = [p for p in ps if p["play_type"] in ("kickoff", "onside_kickoff") or _KICKS_OFF.search(_text(p))]
     s["h2_receiver"] = side.get(kicks[0]["possession"], 1) if kicks else s.get("h2_receiver", 1)
     s["source"] = "kalshi"
     s["ot_poss"] = ot_possessions(ps, side)
