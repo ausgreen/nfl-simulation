@@ -357,3 +357,45 @@ Tried next (`experiments/player_signal/returning.py`): players back from an abse
 share of the team's targets earlier in the season, play again) don't raise the QB's yards past v3's expectation:
 +6.3 yards per whole share of earlier targets (se 36.5), -12.9 per share of carries (se 19.6), 2016-25. Nothing to
 add; the missing-player terms stay as they were (-37.0, +14.7 in the same fit).
+
+## Missing offensive linemen (2026-12-01, tried, not used)
+
+`experiments/player_signal/oline.py`: per team-game, 2017-25 (3,878 with a settled line), the usual starting linemen
+(60%+ of the snaps in 2+ of the last 3 games) who didn't play, vs how the game missed the simulator's team ratings
+(offense + the opponent's defense, from earlier games). Per missing starter (se in brackets; the same sign in both
+halves of the seasons for sacks, scrambles, completions and pass lean):
+
+| per dropback / throw / play | change | league rate |
+|---|---|---|
+| sacks | +0.26 pts (0.10) | 6.5% |
+| scrambles | -0.24 pts (0.09) | |
+| interceptions | +0.08 pts (0.05); tackles +0.17 (0.09) | |
+| completions | -0.43 pts (0.21) | |
+| pass lean | -0.50 pts (0.18) | |
+| yards per run | -0.03 (0.03) | |
+| QB yards vs v3 | -1.0 (1.8) | |
+| points vs implied | -0.36 (0.22); tackles -0.73 (0.34) | |
+
+Real but small: one missing starter is about 0.1 more sacks a game. It doesn't reach the QB's yards (v3 and the
+line already price whatever there is), and since every game is anchored to v3's yards and the implied points, a
+sack-rate shift would come back out as a slightly higher completion gain. Best case too: "didn't play" is known only
+afterwards; live, the out list catches only some of them. Not added to the model.
+
+## Missing defenders (2026-12-01, tried, not used)
+
+`experiments/player_signal/defense.py` (needs nflverse's `snap_counts` release, with the defense columns, in
+`data/nflverse/snap_counts/`): per team-game, 2017-25 (3,306), the usual starters (60%+ of the defense's snaps in 2+
+of the last 3 games) in the secondary (CB, S) and the front (DL, LB) who didn't play, or were listed Out (all of
+those didn't play, but they're only 35-38% of the ones who didn't). Against the opposing offense, per missing
+starter:
+
+| | secondary, didn't play | front, didn't play | secondary, listed Out |
+|---|---|---|---|
+| sacks per dropback | -0.17 pts (0.11) | **-0.36 pts (0.13)**, both halves | -0.31 (0.18) |
+| completions per throw | +0.30 (0.23) | +0.17 (0.27) | +0.53 (0.38) |
+| QB yards vs v3 | **+0.0 (1.9)** | +0.5 (2.2) | +0.2 (3.2) |
+| points vs implied | +0.27 (0.24) | +0.25 (0.28) | +0.46 (0.40) |
+
+The directions are the expected ones, but only the front's effect on sacks clears noise (about 0.13 fewer sacks a
+game), and nothing reaches the opposing QB's yards: v3 (which has the opponent's recent pass defense) and the lines
+already have whatever there is. Not added, for the same reasons as the linemen.

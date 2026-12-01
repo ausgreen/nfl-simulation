@@ -41,3 +41,4 @@ site/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+data/nflverse/snap_counts/
