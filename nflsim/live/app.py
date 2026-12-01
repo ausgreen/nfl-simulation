@@ -558,7 +558,7 @@ def _f(v):
         return None
 
 
-def serve(port: int = 8765, ds: Dataset | None = None, feed: str = "kalshi") -> None:
+def serve(port: int = 8765, ds: Dataset | None = None, feed: str = "espn") -> None:
     states: dict[str, dict] = {}  # each game's latest state, until its play changes
     model = LiveModel(ds or load(), feed=feed)
     from .. import kalshi_ws
