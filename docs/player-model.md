@@ -352,3 +352,8 @@ team's last 3 games); `LiveModel.game_params` adds it to v3's expected yards and
 changes before kickoff; the game page says so under the QB ("−6 yds expected for missing players: ..."). Only "Out"
 counts: doubtful players and the inactives named 90 minutes before kickoff aren't in the report as out (the backtest
 knew who played), so live it catches part of the effect.
+
+Tried next (`experiments/player_signal/returning.py`): players back from an absence (sat out the last 3 games, had a
+share of the team's targets earlier in the season, play again) don't raise the QB's yards past v3's expectation:
++6.3 yards per whole share of earlier targets (se 36.5), -12.9 per share of carries (se 19.6), 2016-25. Nothing to
+add; the missing-player terms stay as they were (-37.0, +14.7 in the same fit).
