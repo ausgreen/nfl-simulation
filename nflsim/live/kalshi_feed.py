@@ -92,8 +92,9 @@ def pass_yards(text: str) -> tuple[str, int, bool] | None:
     if not m or "2 pt" in text:
         return None
     qb, rest = m.group(1), text[m.end():]
-    first = rest.split(". ")[0]
-    if text[len(qb) + 1:].startswith("incomplete") or "INTERCEPTED" in first:
+    # intercepted: said before any yards (the return's come after); not "the first sentence", which a receiver's
+    # "Jr." ends early
+    if text[len(qb) + 1:].startswith("incomplete") or "INTERCEPTED" in rest.split(" yard")[0]:
         return qb, 0, True
     y = _YDS.search(rest)
     if not y:

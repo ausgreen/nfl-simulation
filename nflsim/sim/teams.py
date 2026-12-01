@@ -34,8 +34,12 @@ OBS_SCALE = 4.0
 # total points a game on average). See noise_scales' "line_bias".
 ANCHOR_LINE_BIAS = False
 # metric: (pseudo-plays K, logit scale?)
+# With tables.SCRAMBLES on, the pass rating is the lean to throw (vs run), scrambles left out (they have "scr"); False:
+# the lean to drop back, scrambles included. Off: a scramble is a run either way.
+PASS_RATING_THROWS = True
+# "scr": scrambles per dropback, only with tables.SCRAMBLES on (otherwise a scramble is a run and the rating is 0)
 METRICS = {"pass": (400, True), "sack": (400, True), "int": (800, True), "comp": (400, True), "run": (300, False),
-           "pace": (300, False)}
+           "pace": (300, False), "scr": (400, True)}
 
 
 def play_residuals(tb: T.Tables, s: pd.DataFrame) -> pd.DataFrame:
@@ -44,12 +48,19 @@ def play_residuals(tb: T.Tables, s: pd.DataFrame) -> pd.DataFrame:
                         "def": s.defteam})
     pc = tb.call.probs[tb.call.cell(d=s.d, t=s.t, z=s.z, zc=s.zc, c=s.c, s=s.s, tlo=s.tlo)]
     pr = s.call.isin(["pass", "run"]).to_numpy()
-    out["pass"] = np.where(pr, (s.call == "pass") - pc[:, 0] / (pc[:, 0] + pc[:, 1]), np.nan)
     q = tb.pass_out.probs[tb.pass_out.cell(d=s.d, t=s.t, z=s.z, c=s.c, s=s.s)]
     ps = (s.call == "pass").to_numpy()
     po = s.pass_out.to_numpy()
+    if T.SCRAMBLES and PASS_RATING_THROWS:  # throws vs runs: scrambles left out, as is the table's scramble share
+        scr = np.isin(po, ["scramble", "scr_fum"])
+        thr = pc[:, 0] * (1 - q[:, 7] - q[:, 8])
+        out["pass"] = np.where(pr & ~scr, ps - thr / (thr + pc[:, 1]), np.nan)
+    else:
+        out["pass"] = np.where(pr, ps - pc[:, 0] / (pc[:, 0] + pc[:, 1]), np.nan)
     out["sack"] = np.where(ps, np.isin(po, ["sack", "sack_fum"]) - q[:, 2] - q[:, 6], np.nan)
     out["int"] = np.where(ps, np.isin(po, ["int", "int_td"]) - q[:, 3] - q[:, 4], np.nan)
+    out["scr"] = np.where(ps, np.isin(po, ["scramble", "scr_fum"]) - q[:, 7] - q[:, 8], np.nan) if T.SCRAMBLES \
+        else np.nan
     ci = ps & np.isin(po, ["comp", "inc", "comp_fum"])
     out["comp"] = np.where(ci, np.isin(po, ["comp", "comp_fum"]) - (q[:, 0] + q[:, 5]) / (q[:, 0] + q[:, 1] + q[:, 5]),
                            np.nan)
@@ -69,7 +80,7 @@ def league_rates(tb: T.Tables, s: pd.DataFrame) -> dict:
     pr = s.call[s.call.isin(["pass", "run"])]
     ci = po[po.isin(["comp", "inc", "comp_fum"])]
     return {"pass": (pr == "pass").mean(), "sack": po.isin(["sack", "sack_fum"]).mean(), "int": po.isin(["int", "int_td"]).mean(),
-            "comp": ci.isin(["comp", "comp_fum"]).mean()}
+            "comp": ci.isin(["comp", "comp_fum"]).mean(), "scr": po.isin(["scramble", "scr_fum"]).mean()}
 
 
 def ratings(res: pd.DataFrame, rates: dict, upcoming: int | None = None) -> pd.DataFrame:
@@ -107,7 +118,7 @@ def ratings(res: pd.DataFrame, rates: dict, upcoming: int | None = None) -> pd.D
     r = pd.DataFrame(rows, columns=["game_id", "team", "side", *cols])
     for c in cols:
         if METRICS[c][1]:
-            r[c] = r[c] / (rates[c] * (1 - rates[c]))
+            r[c] = r[c] / max(rates[c] * (1 - rates[c]), 1e-9)  # "scr" with scrambles off: residuals 0, rate 0
     wide = r.pivot_table(index=["game_id", "team"], columns="side", values=cols)
     wide.columns = [f"{side}_{c}" for c, side in wide.columns]
     return wide.reset_index()

@@ -40,9 +40,10 @@ PASS_OUT = ["comp", "inc", "sack", "int", "int_td", "comp_fum", "sack_fum", "scr
 # A scramble (nflverse: play_type "run" on a dropback) is a dropback's outcome, with its own gains (scramble_gain): as
 # a run it drew designed-run gains, and 3rd/4th downs with 4+ to go then converted half as often as real ones (2023-25:
 # 3rd and 7-10, 34% real vs 18%; but conditioning on the real call picks the scrambles that found room: over all
-# 3rd/4th-down tries from the same states conversion was right either way, and drive points moved < 0.01). Off
-# (scrambles are runs) until a season backtest says otherwise; refit after changing it.
-SCRAMBLES = False
+# 3rd/4th-down tries from the same states conversion was right either way, and drive points moved < 0.01). On since
+# 2026-11-30, with a team scramble rating (teams.METRICS "scr"): with the player layer, QB rushing lines ~5% better
+# (Brier, 2024-25), receptions ~0.1% worse (docs/player-model.md). False: scrambles are runs. Refit after changing it.
+SCRAMBLES = True
 # The 2025 kickoff rule (returns encouraged) lengthened the time from a scoring snap to the next snap, which includes
 # the kickoff: 6.2-7.0 s in 2023-24, 9.6 in 2025 and 2026. Set to 2025, the clock after a score is learned only from
 # training seasons under the rule, once there is one (2026: 7.5 s -> 9.4, snaps 125.0 -> 124.5, real 123.2). Off

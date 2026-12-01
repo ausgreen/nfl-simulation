@@ -31,6 +31,9 @@ def test_pass_yards_from_the_play_text():
     assert KF.pass_yards("J.Love pass to the right to J.Jacobs for a loss of 3 yards to the GB 27.") == ("J.Love", -3, True)
     assert KF.pass_yards("Kyler Murray incomplete pass to the left intended for Tai Felton.") == ("Kyler Murray", 0, True)
     assert KF.pass_yards("Daniel Jones pass intended for Will Mallory INTERCEPTED by Harrison Smith and returned for 15 yards.") == ("Daniel Jones", 0, True)
+    # a receiver's "Jr." isn't the end of the sentence (CAR @ TB 2026-11-29: both of Mayfield's interceptions)
+    assert KF.pass_yards("Baker Mayfield pass intended for Chris Godwin Jr. INTERCEPTED by Tyrel Dodson and returned for "
+                         "20 yards to CAR 21. Tackled by Baker Mayfield.") == ("Baker Mayfield", 0, True)
     # the box score credits the passer with the yards after a lateral too
     assert KF.pass_yards("Michael Penix Jr. pass to the left to Drake London for 2 yards to the ATL 22. Lateral to "
                          "Bijan Robinson for 14 yards to the ATL 36. Tackled by Malik Mustapha.") == ("Michael Penix Jr.", 16, True)

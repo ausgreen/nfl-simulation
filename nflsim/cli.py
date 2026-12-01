@@ -169,8 +169,8 @@ def main(argv=None) -> None:
     s = sub.add_parser("live", help="live game companion: current state and the next likely states (web page)")
     s.add_argument("action", choices=["serve"])
     s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--feed", choices=["kalshi", "espn"], default="kalshi",
-                   help="live games' state from Kalshi's live data (default; ESPN as fallback) or ESPN only")
+    s.add_argument("--feed", choices=["kalshi", "espn"], default="espn",
+                   help="live games' state from ESPN (default) or Kalshi's live data (ESPN as fallback)")
     s.set_defaults(fn=cmd_live)
 
     s = sub.add_parser("worker", help="hosted worker: poll ESPN, simulate changed games, publish static JSON + page")
@@ -184,8 +184,8 @@ def main(argv=None) -> None:
     s.add_argument("--game", action="append", help="only this ESPN event id (repeatable)")
     s.add_argument("--once", action="store_true", help="one tick, then stop")
     s.add_argument("--procs", type=int, help="simulation processes (default: one per CPU, up to 8)")
-    s.add_argument("--feed", choices=["kalshi", "espn"], default="kalshi",
-                   help="live games' state from Kalshi's live data (default; ESPN as fallback) or ESPN only")
+    s.add_argument("--feed", choices=["kalshi", "espn"], default="espn",
+                   help="live games' state from ESPN (default) or Kalshi's live data (ESPN as fallback)")
     s.add_argument("--serve", type=int, metavar="PORT",
                    help="push every update to open pages on this port (/events); with --publish local, also serve "
                         "the pages there")
