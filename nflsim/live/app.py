@@ -178,6 +178,8 @@ class LiveModel:
         self.player_setups: dict[int, PL.PlayerSetup] = {}
         self.week_preds: dict[tuple, pd.DataFrame] = {}
         self.params: dict[str, pd.Series] = {}
+        self.param_keys: dict[str, tuple | None] = {}  # game -> its missing players' yards when anchored (None: unknown)
+        self.missing_by_game: dict[str, dict | None] = {}
         self.last: dict[str, tuple] = {}  # event -> (signature, corrections, output) of the last compute
         self._computing: dict[str, threading.Lock] = {}  # event -> held while it's being computed
 
@@ -257,14 +259,36 @@ class LiveModel:
             self.params.clear()
             self.last.clear()
 
+    def missing(self, s: dict) -> dict | None:
+        """{team: (yards, names)}: the change to each QB's expected yards for his team's missing receivers and backs
+        (players.live.missing_yards, from the injury report's out list); None without a summary (no list yet)."""
+        if "inactive" not in s:
+            return None
+        try:
+            ps = self.player_setup(s["season"])
+        except Exception:
+            traceback.print_exc()
+            return None
+        return {t: PL.missing_yards(ps, t, (s.get("inactive") or {}).get(t)) for t in (s["home"], s["away"])}
+
     def game_params(self, s: dict) -> tuple[pd.Series, dict]:
-        """Anchored simulator parameters for the game (cached), and the expected starters."""
+        """Anchored simulator parameters for the game (cached), and the expected starters. Each QB's expected yards
+        include his team's missing players (`missing`): anchored again when that changes before kickoff, or when the
+        game was first anchored without the out list."""
         season, week, home, away = s["season"], s["week"], s["home"], s["away"]
         gid = f"{season}_{week:02d}_{away}_{home}"
         p = self.preds(season, week)
-        qbs = {t: (p.loc[t, "qb"], p.loc[t, "player_id"], float(p.loc[t, "mu"])) if t in p.index else (None, None, 230.0)
-               for t in (home, away)}
+        miss = self.missing(s)
+        adj = {t: (miss or {}).get(t, (0.0, []))[0] for t in (home, away)}
+        qbs = {t: (p.loc[t, "qb"], p.loc[t, "player_id"], float(p.loc[t, "mu"]) + adj[t]) if t in p.index
+               else (None, None, 230.0 + adj[t]) for t in (home, away)}
+        key = None if miss is None else tuple(round(adj[t], 1) for t in (home, away))
+        had = self.param_keys.get(gid, None)
+        if gid in self.params and key is not None and had != key and (had is None or s.get("status") == "pre"):
+            self.params.pop(gid)
         if gid not in self.params:
+            self.param_keys[gid] = key
+            self.missing_by_game[gid] = miss
             su = self.setup(season)
             sched = PG.implied(pd.read_csv(self.ds.data_dir / "nflverse" / "schedules.csv"))
             line = sched[sched.game_id == gid]
@@ -464,9 +488,12 @@ class LiveModel:
         mix = (pd.Series(nxt["event"][0]).map(lambda e: E.EVENTS[e] if e >= 0 else "no snap")
                .value_counts(normalize=True))
         qb = []
+        miss = self.missing_by_game.get(f"{s['season']}_{s['week']:02d}_{away}_{home}") or {}
         for t, (name, y, out) in ((1, (n1, y1, out1)), (0, (n0, y0, out0))):
             fy = full_y[0, :, t]
+            m = miss.get(teams[t])
             qb.append({"team": teams[t], "qb": name, "yds": y, "out": out, "mu": float(an[f"mu{t}"]),
+                       "missing": {"yds": round(m[0], 1), "names": m[1]} if m and m[1] else None,
                        "median": float(np.median(fy)), "p10": float(np.percentile(fy, 10)),
                        "p90": float(np.percentile(fy, 90)),
                        "lines": [{"line": L, "p": float(np.mean(fy >= L)), "lo": float(np.mean(band_y[0, :, t] >= L)),

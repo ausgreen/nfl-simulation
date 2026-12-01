@@ -327,9 +327,13 @@ details.play[hidden] { display: none; }
     }
     $("qbs").innerHTML = d.qbs.map((q) => `<section class="panel qb">
         <h3>${esc(q.qb || q.team)} <span class="muted">${esc(q.team)}</span> ${q.out ? `<span class="badge warn">${post ? "replaced" : "may be out"}</span>` : ""}</h3>
-        ${post ? qbRecap(d, q) : `<div class="sub">${d.status === "pre" ? "" : `<b class="num">${Math.round(q.yds)}</b> yds now · `}${q.median == null ? "no projection yet" : `${pre ? "" : "final "}median <b class="num">${Math.round(q.median)}</b> (80% range ${Math.round(q.p10)}–${Math.round(q.p90)})`}${d.status === "pre" ? "" : ` · pregame ${Math.round(q.mu)}`}</div>
+        ${post ? qbRecap(d, q) : `<div class="sub">${d.status === "pre" ? "" : `<b class="num">${Math.round(q.yds)}</b> yds now · `}${q.median == null ? "no projection yet" : `${pre ? "" : "final "}median <b class="num">${Math.round(q.median)}</b> (80% range ${Math.round(q.p10)}–${Math.round(q.p90)})`}${d.status === "pre" ? "" : ` · pregame ${Math.round(q.mu)}`}</div>${missingNote(q)}
         ${thetaRow(q, pre)}${qbLines(d, q)}`}</section>`).join("");
   }
+
+  // receivers and backs listed out: what they took off (or added to) the QB's expected yards
+  const missingNote = (q) => !q.missing ? "" : `<div class="theta muted" title="Players who drew a share of the team's targets or carries in its last 3 games and are listed out; ` +
+    `teams in that spot fell short of the expectation by about this much (2016-25)">${q.missing.yds < 0 ? "−" : "+"}${Math.abs(Math.round(q.missing.yds))} yds expected for missing players: ${esc(q.missing.names.join(", "))}</div>`;
 
   // a finished game: the QB's yards against his pregame expectation, and the lines he cleared
   function qbRecap(d, q) {

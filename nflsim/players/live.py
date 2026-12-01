@@ -105,11 +105,18 @@ def player_setup(ds: Dataset, season: int, cache: bool = True, log=print) -> Pla
     recent = tg.sort_values("week").groupby("team").tail(RECENT)
     act = f.merge(recent[["game_id", "team"]], on=["game_id", "team"])
     out["recent"] = [(p, t) in set(zip(act.player_id, act.team)) for p, t in zip(out.player_id, out.team)]
+    # his share of the team's targets and carries over those games (missing_share)
+    tot = act.drop_duplicates(["game_id", "team"]).groupby("team")[["team_targets", "team_carries"]].sum()
+    mine = act.groupby(["player_id", "team"])[["targets", "carries"]].sum().reset_index()
+    mine["recent_t"] = mine.targets / mine.team.map(tot.team_targets)
+    mine["recent_c"] = mine.carries / mine.team.map(tot.team_carries)
+    out = out.merge(mine[["player_id", "team", "recent_t", "recent_c"]], on=["player_id", "team"], how="left")
+    out[["recent_t", "recent_c"]] = out[["recent_t", "recent_c"]].fillna(0.0)
     names = pd.read_csv(nflverse_dir(ds) / "players.csv", usecols=["gsis_id", "display_name"]).dropna()
     names = names.drop_duplicates("gsis_id").set_index("gsis_id").display_name
     out["name"] = out.player_id.map(names).fillna(out.player_id)
     out["key"] = out.name.map(name_key)
-    keep = ["player_id", "name", "key", "team", "pos", "recent", "p_target", "p_carry"] + \
+    keep = ["player_id", "name", "key", "team", "pos", "recent", "recent_t", "recent_c", "p_target", "p_carry"] + \
         [f"prof{i}" for i in range(len(PT.OUTCOMES))]
     ps = PlayerSetup(season, out[keep].reset_index(drop=True), mt, mc, no_target, pri)
     if cache:  # written whole then renamed: other processes may be reading it
@@ -119,6 +126,29 @@ def player_setup(ds: Dataset, season: int, cache: bool = True, log=print) -> Pla
             pickle.dump((key, ps), fh)
         os.replace(tmp, path)
     return ps
+
+
+# QB passing yards vs v3's expectation, per whole share of the team's targets (carries) in its last RECENT games held
+# by players who don't play (not QBs: a QB change is v3's, the starter's own expectation): 2016-2025, 4,350 team-games
+# (experiments/player_signal/missing.py; docs/player-model.md). Fit on 2016-21 alone (-40.2, +11.6), it cut v3's squared
+# error on 2022-25 in 90% of game resamples; points don't move (the lines know). A missing running back: a few more passes.
+MISS_TARGET_YDS, MISS_CARRY_YDS = -36.2, 14.0
+
+
+def missing_share(ps: PlayerSetup, team: str, out) -> tuple[float, float, list]:
+    """(share of the team's recent targets, of its recent carries, names) held by its recent players listed out."""
+    outk = {name_key(n) for n in (out or ())}
+    d = ps.shares[(ps.shares.team == team) & ps.shares.recent & ps.shares.key.isin(outk)] if outk else ps.shares.iloc[:0]
+    if "recent_t" not in d:  # a set-up from before missing_share
+        return 0.0, 0.0, []
+    d = d[((d.recent_t > 0) | (d.recent_c > 0)) & (d.pos != "QB")]
+    return float(d.recent_t.sum()), float(d.recent_c.sum()), list(d.name)
+
+
+def missing_yards(ps: PlayerSetup, team: str, out) -> tuple[float, list]:
+    """The change to the team's QB's expected passing yards for its missing players, and their names."""
+    t, c, names = missing_share(ps, team, out)
+    return MISS_TARGET_YDS * t + MISS_CARRY_YDS * c, names
 
 
 def game_players(ps: PlayerSetup, team: str, box: list | None = None, out: set | None = None,

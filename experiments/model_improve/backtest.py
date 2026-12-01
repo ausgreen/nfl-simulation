@@ -50,6 +50,7 @@ def parse():
     ap.add_argument("--n", type=int, default=2000)
     ap.add_argument("--anchor-n", type=int, default=500)
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--wf", default="wf_base", help="the QB expectations: data/live/analysis/model_improve/<WF>.parquet")
     return ap.parse_args()
 
 
@@ -77,7 +78,7 @@ def main():
     print(f"setup {time.time() - t0:.0f}s", flush=True)
     pbp = D.load(ds, [a.season])
     pbp = pbp[pbp.season_type == "REG"]
-    wf = pd.read_parquet("data/live/analysis/model_improve/wf_base.parquet", columns=["game_id", "player_id", "mu"])
+    wf = pd.read_parquet(f"data/live/analysis/model_improve/{a.wf}.parquet", columns=["game_id", "player_id", "mu"])
     mu = {(g, p): m for g, p, m in wf.itertuples(index=False)}
     sched = PG.implied(pd.read_csv(ds.data_dir / "nflverse" / "schedules.csv"))
     sched = sched[sched.game_id.str.startswith(str(a.season))].set_index("game_id")

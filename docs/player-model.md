@@ -320,3 +320,35 @@ the cleaner definition); the rest of the gap is unexplained.
 Not yet: watch-list and paper-trading support for player markets; players who leave the game live (only the
 exit hazard; no `out` from the feed); a player traded since his last game shows on his old team until he plays.
 Simulation time: ~1.4 s a game state (was ~1.1).
+
+## Missing receivers in the QB's expectation (2026-12-01)
+
+v3's expected passing yards don't know who's catching. `experiments/player_signal/missing.py`: per team-game
+2016-2026 (4,350), the share of the team's targets (carries) in its last 3 games held by players who didn't play
+(QBs left out: a QB change is v3's), vs the QB's yards minus v3's expectation (`wf_base`) and the team's points minus
+the line's implied points.
+
+| missing share of recent targets | team-games | QB yards vs v3 (se) | points vs line |
+|---|---|---|---|
+| none | 761 | -1.9 (2.9) | +0.9 |
+| 0-5% | 1,188 | +0.1 (2.1) | 0.0 |
+| 5-10% | 790 | -3.6 (2.6) | -0.2 |
+| 10-20% | 904 | -7.4 (2.4) | +0.5 |
+| 20-30% | 455 | -8.6 (3.6) | +0.3 |
+| 30%+ | 252 | -11.3 (4.3) | -0.1 |
+
+The lines know (points don't move); v3 doesn't. Per whole share: -36.2 yards for targets (se 11), +14.0 for carries
+(se 6.5; a missing back, a few more passes), 2016-25; the same fit on 2016-21 (-40.2, +11.6) cut v3's squared error on
+2022-25 in 90% of game resamples (RMSE 73.59 -> 73.43: most of a QB's game is noise).
+
+Through the simulator (`experiments/model_improve/backtest.py SEASON base@miss --wf wf_miss`, the 2016-21 fit, so
+out of sample; 2024-25): pregame QB lines 0.12305 -> 0.12300 over all team-games (better in 59% of resamples), and
+where it matters: QBs cut 3+ yards 0.12450 -> 0.12386 (71%, 315 team-games), 6+ yards 0.12206 -> 0.12094 (75%, 185);
+the few raised 2+ yards (42) 0.11556 -> 0.11599 (37%, noise either way). Pregame spread 0.25129 -> 0.24935 (99%),
+total 0.25091 -> 0.25150 (21%); in-game nothing moves.
+
+Live: `players.live.missing_yards` from ESPN's injury report (players listed out who drew targets or carries in the
+team's last 3 games); `LiveModel.game_params` adds it to v3's expected yards and anchors the game again when it
+changes before kickoff; the game page says so under the QB ("−6 yds expected for missing players: ..."). Only "Out"
+counts: doubtful players and the inactives named 90 minutes before kickoff aren't in the report as out (the backtest
+knew who played), so live it catches part of the effect.

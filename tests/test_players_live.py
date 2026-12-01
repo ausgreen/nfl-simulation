@@ -72,3 +72,15 @@ def test_with_players_adds_each_games_player_markets():
     assert q["e1"]["scores"] == [] and q["e1"]["players"][0]["ticker"] == "KXNFLRECYDS-X-Y-50"
     assert q["e1"]["players"][0]["url"] == "https://kalshi.com/markets/kxnflrecyds"
     assert q["e2"]["players"][0]["line"] == 3
+
+
+def test_missing_yards_for_listed_out_receivers_and_backs_not_qbs():
+    ps = _setup()
+    ps.shares["recent_t"] = [0.25, 0.10, 0.20, 0.0, 0.10]
+    ps.shares["recent_c"] = [0.0, 0.60, 0.0, 0.10, 0.0]
+    y, names = PL.missing_yards(ps, "TB", ["Chris Godwin", "Baker Mayfield", "Old Guy"])
+    assert names == ["Chris Godwin Jr."]  # not the QB, not a player who hasn't played lately
+    assert abs(y - PL.MISS_TARGET_YDS * 0.25) < 1e-9
+    y, _ = PL.missing_yards(ps, "TB", ["Bucky Irving"])
+    assert abs(y - (PL.MISS_TARGET_YDS * 0.10 + PL.MISS_CARRY_YDS * 0.60)) < 1e-9
+    assert PL.missing_yards(ps, "TB", None) == (0.0, [])
