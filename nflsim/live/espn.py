@@ -158,6 +158,7 @@ def add_summary(s: dict, sm: dict | None = None) -> dict:
                 rows.append((a["athlete"]["displayName"], a["athlete"]["id"], att, float(v.get("YDS", 0) or 0)))
             passers[code] = sorted(rows, key=lambda r: -r[2])
     s["passers"] = passers
+    s["skill"], s["inactive"] = skill_players(sm)
     wall = None
     for d in ([(sm.get("drives") or {}).get("current")] + list(reversed((sm.get("drives") or {}).get("previous", [])))):
         if d and d.get("plays"):
@@ -245,8 +246,44 @@ def signature(s: dict) -> tuple:
     return tuple(None if isinstance(v, float) and math.isnan(v) else v for v in (s.get(k) for k in SIGNATURE))
 
 
+SKILL_STATS = {"receiving": {"TGTS": "targets", "REC": "receptions", "YDS": "rec_yds", "TD": "rec_td"},
+               "rushing": {"CAR": "carries", "YDS": "rush_yds", "TD": "rush_td"}}
+
+
+def skill_players(sm: dict) -> tuple[dict, dict]:
+    """From a game summary: ({team: [(name, espn id, {stat: value})]} receiving and rushing so far, players.slate's
+    STATS names), and {team: [names]} the injury report lists as out."""
+    skill: dict[str, dict] = {}
+    for team in sm.get("boxscore", {}).get("players", []):
+        code = team_code(team["team"]["abbreviation"])
+        rows = skill.setdefault(code, {})
+        for stat in team.get("statistics", []):
+            names = SKILL_STATS.get(stat.get("name"))
+            if not names:
+                continue
+            lab = stat.get("labels", [])
+            for a in stat.get("athletes", []):
+                v = dict(zip(lab, a.get("stats", [])))
+                r = rows.setdefault(a["athlete"]["id"], (a["athlete"]["displayName"], a["athlete"]["id"], {}))
+                for k, c in names.items():
+                    try:
+                        r[2][c] = float(v.get(k) or 0)
+                    except ValueError:
+                        pass
+    out: dict[str, list] = {}
+    for t in sm.get("injuries") or []:
+        code = team_code(t.get("team", {}).get("abbreviation", ""))
+        out[code] = [i["athlete"]["displayName"] for i in t.get("injuries", [])
+                     if str(i.get("status", "")).lower() == "out" and i.get("athlete", {}).get("displayName")]
+    return {k: list(v.values()) for k, v in skill.items()}, out
+
+
 def box(s: dict) -> tuple:
-    """The box score's passing lines from a game_state(): (team, espn_id, att, yds) per passer. ESPN's box score
+    """The box score's passing lines from a game_state(): (team, espn_id, att, yds) per passer, then the receiving
+    and rushing lines (skill_players). ESPN's box score
     often lags the scoreboard by a play (the yards of a completion arrive 20-60 s after it), so a game whose
     signature is unchanged still needs re-simulating when this changes."""
-    return tuple(sorted((team, r[1], r[2], r[3]) for team, rows in (s.get("passers") or {}).items() for r in rows))
+    passing = tuple(sorted((team, r[1], r[2], r[3]) for team, rows in (s.get("passers") or {}).items() for r in rows))
+    skill = tuple(sorted((team, r[1], r[2].get("receptions"), r[2].get("rec_yds"), r[2].get("carries"), r[2].get("rush_yds"))
+                         for team, rows in (s.get("skill") or {}).items() for r in rows))  # the player layer's numbers too
+    return passing + skill if skill else passing

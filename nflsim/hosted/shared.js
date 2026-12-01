@@ -15,6 +15,17 @@ const nfl = (() => {
   };
 
   // team, then last name: how a QB is matched to his Kalshi market
+  // a player's whole name, for matching Kalshi's to ESPN's ("Chris Godwin Jr." = "Chris Godwin")
+  const fullKey = (n) => String(n || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[.'’]/g, "")
+    .replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").replace(/[^a-z ]/g, " ").trim().split(/\s+/).join(" ");
+  // P(>= line) from chances published on a grid of lines (between grid points: linear)
+  const gridChance = (grid, a, L) => {
+    if (!a || !grid) return null;
+    const j = grid.findIndex((x) => x >= L);
+    if (j < 0) return a[a.length - 1];
+    if (grid[j] === L || j === 0) return a[j];
+    return a[j - 1] + (a[j] - a[j - 1]) * (L - grid[j - 1]) / (grid[j] - grid[j - 1]);
+  };
   const nameKey = (n) => String(n || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z ]/g, " ").trim().split(/\s+/).pop();
 
@@ -86,6 +97,6 @@ const nfl = (() => {
   };
   const watchButton = (entry) => entry.t ? `<button type="button" class="watch" data-entry="${esc(JSON.stringify(entry))}" aria-pressed="${watchStore.has(entry.t)}">${watchStore.has(entry.t) ? "Watching" : "Watch"}</button>` : "";
 
-  return { $, esc, pct, cents, ago, kickoff, store, getJSON, nameKey, seen, restart, cue, listen, streaming, above, scoreChance,
+  return { $, esc, pct, cents, ago, kickoff, store, getJSON, nameKey, fullKey, gridChance, seen, restart, cue, listen, streaming, above, scoreChance,
            scoreRange, marketLabel, WATCH_KEY, watchStore, watchButton };
 })();

@@ -36,6 +36,8 @@ import pandas as pd
 
 from .. import kalshi
 from ..data import Dataset, load
+from ..players import live as PL
+from ..players.slate import Slate
 from ..sim import coaches as CO, engine as E, pregame as PG, teams as TM
 from . import espn
 
@@ -173,6 +175,7 @@ class LiveModel:
         self.feed = feed  # "kalshi": a live game's state from Kalshi's live data (kalshi_feed.live_state)
         self.lock = threading.Lock()
         self.setups: dict[int, PG.Setup] = {}
+        self.player_setups: dict[int, PL.PlayerSetup] = {}
         self.week_preds: dict[tuple, pd.DataFrame] = {}
         self.params: dict[str, pd.Series] = {}
         self.last: dict[str, tuple] = {}  # event -> (signature, corrections, output) of the last compute
@@ -182,6 +185,11 @@ class LiveModel:
         if season not in self.setups:
             self.setups[season] = PG.season_setup(self.ds, season)
         return self.setups[season]
+
+    def player_setup(self, season: int) -> PL.PlayerSetup:
+        if season not in self.player_setups:
+            self.player_setups[season] = PL.player_setup(self.ds, season)
+        return self.player_setups[season]
 
     def _preds_path(self, season: int, week: int) -> Path:
         return self.ds.data_dir / "live" / f"live_v3_{season}_w{week:02d}.parquet"
@@ -245,6 +253,7 @@ class LiveModel:
         """Forget the season set-ups and anchored games (after a data refresh); rebuilt on next use."""
         with self.lock:
             self.setups.clear()
+            self.player_setups.clear()
             self.params.clear()
             self.last.clear()
 
@@ -267,6 +276,23 @@ class LiveModel:
                            total=line.total_line.iloc[0] if len(line) else np.nan)
             self.params[gid] = an.iloc[0]
         return self.params[gid], qbs
+
+    def game_slate(self, s: dict, qbs: tuple) -> tuple[Slate | None, list | None]:
+        """The player layer for a game state (players.live): (slate, [home players, away players]), or (None, None)
+        if it can't be built (the team numbers don't depend on it)."""
+        try:
+            with self.lock:
+                ps = self.player_setup(s["season"])
+            skill, out = s.get("skill") or {}, s.get("inactive") or {}
+            roster = [PL.game_players(ps, t, box=skill.get(t), out=out.get(t), qb=q)
+                      for t, q in ((s["home"], qbs[0]), (s["away"], qbs[1]))]
+            if not len(roster[0]) or not len(roster[1]):
+                return None, None
+            return Slate.build([{0: roster[0], 1: roster[1]}], ps.target_mult, ps.carry_mult,
+                               no_target=ps.no_target), roster
+        except Exception:
+            traceback.print_exc()
+            return None, None
 
     @cached_property
     def non_qbs(self) -> frozenset[str]:
@@ -386,7 +412,9 @@ class LiveModel:
         frame = pd.DataFrame([row])
         nxt = E.simulate(su.tb, frame, N_NEXT, seed=1, max_steps=1, record=True)
         trace = {}
-        full_y, full_p, full_q = E.simulate(su.tb, frame, N_GAME, seed=2, points=True, quarters=True, trace=trace)
+        slate, roster = self.game_slate(s, (n0, n1))  # each player's numbers, from the same simulated games
+        full_y, full_p, full_q = E.simulate(su.tb, frame, N_GAME, seed=2, points=True, quarters=True, trace=trace,
+                                            players=slate)
         def form_at(z0, z1):  # each QB's form fixed at its posterior mean + z sd
             cols = {}
             for k, z in ((0, z0), (1, z1)):
@@ -478,6 +506,9 @@ class LiveModel:
                 "fetchedAt": s["fetched_at"], "overrides": applied, "overtime": ot, "next": top, "drive": drive,
                 "mix": [{"event": e, "prob": float(p)} for e, p in mix.head(6).items()],
                 "qbs": qb, "homeWin": home_win, "final": final,
+                "players": None if slate is None else [{"team": teams[t], "players": PL.chances(slate, 0, t, roster[t])}
+                                                       for t in (1, 0)],
+                "playerLines": {c: list(v) for c, v in PL.SHOWN.items()},
                 "quarters": quarter_rows(s, st["clock"], None if s["status"] == "post" or ot else full_q[0]),
                 "scores": score_chances(s, st["clock"], full_p[0], None if s["status"] == "post" or ot else full_q[0],
                                         {name: (band_p[i], None if s["status"] == "post" or ot else band_q[i])
@@ -527,7 +558,32 @@ def summary(out: dict | None, game: dict) -> dict:
         card.update({k: out[k] for k in CARD})
         card["qbs"] = [{k: q[k] for k in ("team", "qb", "yds", "out", "mu", "median", "p10", "p90", "lines")}
                        for q in out["qbs"]]
+        if out.get("players"):
+            card["players"], card["playerLines"] = card_players(out)
     return card
+
+
+CARD_LINES = {"rec_yds": (10, 15, 20, 25, 30) + tuple(range(40, 160, 10)), "receptions": tuple(range(1, 13)),
+              "rush_yds": (10, 15, 20, 25, 30) + tuple(range(40, 160, 10))}  # Kalshi's player lines (2026-12)
+
+
+def card_players(out: dict) -> tuple[list, dict]:
+    """compute_state's players, trimmed for the summary card (the Model vs Kalshi page and the history log): the
+    players with a target or a carry on average or some numbers already, their numbers so far and P(>= line) at
+    CARD_LINES only."""
+    grid = out["playerLines"]
+    teams = []
+    for t in out["players"]:
+        rows = []
+        for p in t["players"]:
+            st = p["stats"]
+            if st["targets"]["mean"] < 1 and st["carries"]["mean"] < 1 and not any(p["now"].values()):
+                continue
+            ch = {c: [a[grid[c].index(L)] for L in CARD_LINES[c]] for c, a in p["p"].items()}
+            rows.append({"id": p["id"], "name": p["name"], "pos": p["pos"],
+                         "now": {c: p["now"][c] for c in CARD_LINES}, "p": ch})
+        teams.append({"team": t["team"], "players": rows})
+    return teams, {c: list(v) for c, v in CARD_LINES.items()}
 
 
 def _write_parquet(df: pd.DataFrame, path: Path) -> None:
@@ -648,8 +704,14 @@ def serve(port: int = 8765, ds: Dataset | None = None, feed: str = "espn") -> No
                     self._send(200, cards)
                 elif u.path == "/api/kalshi":
                     if time.monotonic() - prices["at"] > prices["every"]:
-                        prices.update(at=time.monotonic(), data=source(espn.games()))
-                        series.add_prices(time.time(), prices["data"])
+                        gs = espn.games()
+                        quotes = source(gs)
+                        series.add_prices(time.time(), quotes)
+                        try:  # the player markets too (book: the WebSocket's; else REST, cached PLAYER_EVERY s)
+                            quotes = kalshi.with_players(quotes, (book.player_prices if book else kalshi.player_prices)(gs))
+                        except Exception:
+                            traceback.print_exc()
+                        prices.update(at=time.monotonic(), data=quotes)
                     self._send(200, prices["data"])
                 elif u.path.startswith("/state/") and u.path.endswith(".json"):
                     ev = u.path[len("/state/"):-len(".json")]

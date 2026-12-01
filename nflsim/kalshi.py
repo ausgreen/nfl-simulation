@@ -320,3 +320,13 @@ def player_prices(games: list[dict], markets: list[dict] | None = None) -> dict:
                 "last": _num(m.get("last_price_dollars"))}
             break
     return out
+
+
+def with_players(quotes: dict, props: dict) -> dict:
+    """live_prices' quotes plus each game's player markets (player_prices) as quotes[event]["players"]: a list of
+    {"ticker", "stat", "player", "team", "line", "bid", "ask", "last", "url"} (url: the series' page on Kalshi)."""
+    out = {ev: dict(v) for ev, v in quotes.items()}
+    for ev, ms in (props or {}).items():
+        out.setdefault(ev, {})["players"] = [
+            dict(m, ticker=t, url=f"https://kalshi.com/markets/{t.split('-', 1)[0].lower()}") for t, m in ms.items()]
+    return out

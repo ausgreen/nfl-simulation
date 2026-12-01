@@ -68,6 +68,9 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   from Kalshi's live summary when it describes the latest play, else ESPN's. ESPN's feed shows plays ~28 s after
   they happen, Kalshi's prices move ~7 s after (2026-10 history log vs ESPN's per-play wallclock); Kalshi's own feed
   speed is unmeasured (`nflsim feed race`). Requests go through `espn.source`, so recordings capture them.
+- `players/` — the player layer (docs/player-model.md): `tables.py` (shares, situations, profiles), `slate.py` (the
+  engine's `players=`), `live.py` (the live set-up and each player's chances; the game page's Players tab and Model vs
+  Kalshi's Players filter, with Kalshi's receiving-yards, receptions and rushing-yards markets).
 - `hosted/` — the web version (docs/hosting-plan.md). `worker.py`: `Worker.tick()` reads the scoreboard once
   (every 2 s while a game is in progress, `live_every`; sooner when `wake` is set, which a jump in a game's Kalshi
   market does), fetches the changed games' summaries in parallel, and re-simulates a game when `espn.signature`

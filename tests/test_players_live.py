@@ -1,0 +1,74 @@
+import numpy as np
+import pandas as pd
+
+from nflsim import kalshi
+from nflsim.live import espn
+from nflsim.live.app import card_players
+from nflsim.players import live as PL
+from nflsim.players import tables as PT
+
+
+def _setup():
+    prof = {f"prof{i}": 1 / len(PT.OUTCOMES) for i in range(len(PT.OUTCOMES))}
+    rows = [dict(player_id="1", name="Chris Godwin Jr.", team="TB", pos="WR", recent=True, p_target=0.2, p_carry=0.0, **prof),
+            dict(player_id="2", name="Bucky Irving", team="TB", pos="RB", recent=True, p_target=0.1, p_carry=0.6, **prof),
+            dict(player_id="3", name="Old Guy", team="TB", pos="WR", recent=False, p_target=0.1, p_carry=0.0, **prof),
+            dict(player_id="4", name="Baker Mayfield", team="TB", pos="QB", recent=True, p_target=0.0, p_carry=0.05, **prof),
+            dict(player_id="5", name="Hurt Guy", team="TB", pos="TE", recent=True, p_target=0.1, p_carry=0.0, **prof)]
+    s = pd.DataFrame(rows)
+    s["key"] = s.name.map(PL.name_key)
+    pri = {"WR": {"target": 0.05, "carry": 0.0, "profile": np.full(len(PT.OUTCOMES), 1 / len(PT.OUTCOMES))}}
+    return PL.PlayerSetup(2026, s, pd.DataFrame(), pd.DataFrame(), (0.11, 0.02), pri)
+
+
+def test_name_key_matches_espn_kalshi_and_nflverse_spellings():
+    assert PL.name_key("Chris Godwin Jr.") == PL.name_key("Chris Godwin") == "chris godwin"
+    assert PL.name_key("James Cook III") == "james cook"
+    assert PL.name_key("D.J. Moore") == PL.name_key("DJ Moore")
+
+
+def test_game_players_recent_actives_less_the_out_plus_the_box_score():
+    ps = _setup()
+    box = [("Chris Godwin", "e1", {"targets": 3, "receptions": 2, "rec_yds": 31}),
+           ("New Guy", "e9", {"targets": 1, "receptions": 1, "rec_yds": 12})]
+    d = PL.game_players(ps, "TB", box=box, out=["Hurt Guy"], qb="Baker Mayfield")
+    assert set(d.name) == {"Chris Godwin", "Bucky Irving", "Baker Mayfield", "New Guy"}  # not the old or the hurt one
+    g = d.set_index("name")
+    assert g.loc["Chris Godwin", "now_rec_yds"] == 31 and g.loc["Chris Godwin", "now_targets"] == 3
+    assert g.loc["New Guy", "p_target"] == 0.05  # no history: his position's average share
+    assert bool(g.loc["Baker Mayfield", "qb"]) and not g.qb.drop("Baker Mayfield").any()
+
+
+def test_skill_players_from_an_espn_summary():
+    sm = {"boxscore": {"players": [{"team": {"abbreviation": "TB"}, "statistics": [
+        {"name": "receiving", "labels": ["REC", "YDS", "AVG", "TD", "LONG", "TGTS"],
+         "athletes": [{"athlete": {"id": "7", "displayName": "Mike Evans"}, "stats": ["3", "45", "15.0", "1", "22", "5"]}]},
+        {"name": "rushing", "labels": ["CAR", "YDS", "AVG", "TD", "LONG"],
+         "athletes": [{"athlete": {"id": "7", "displayName": "Mike Evans"}, "stats": ["1", "-2", "-2.0", "0", "-2"]}]}]}]},
+        "injuries": [{"team": {"abbreviation": "TB"}, "injuries": [
+            {"status": "Out", "athlete": {"displayName": "Hurt Guy"}},
+            {"status": "Questionable", "athlete": {"displayName": "Maybe Guy"}}]}]}
+    skill, out = espn.skill_players(sm)
+    assert skill == {"TB": [("Mike Evans", "7", {"receptions": 3.0, "rec_yds": 45.0, "rec_td": 1.0, "targets": 5.0,
+                                                  "carries": 1.0, "rush_yds": -2.0, "rush_td": 0.0})]}
+    assert out == {"TB": ["Hurt Guy"]}
+
+
+def test_card_players_keeps_the_kalshi_lines_only():
+    grid = {c: list(v) for c, v in PL.SHOWN.items()}
+    p = {"id": "1", "name": "A", "pos": "WR", "now": {s: 0.0 for s in ("targets", "receptions", "rec_yds", "rec_td",
+                                                                           "carries", "rush_yds", "rush_td")},
+         "stats": {s: {"mean": 2.0} for s in ("targets", "receptions", "rec_yds", "carries", "rush_yds")},
+         "p": {"rec_yds": [1 - L / 200 for L in grid["rec_yds"]], "receptions": [1 - L / 15 for L in grid["receptions"]]}}
+    teams, lines = card_players({"players": [{"team": "TB", "players": [p]}], "playerLines": grid})
+    q = teams[0]["players"][0]
+    assert len(q["p"]["rec_yds"]) == len(lines["rec_yds"]) and q["p"]["rec_yds"][lines["rec_yds"].index(50)] == 0.75
+    assert "rush_yds" not in q["p"] and set(q["now"]) == {"rec_yds", "receptions", "rush_yds"}
+
+
+def test_with_players_adds_each_games_player_markets():
+    q = kalshi.with_players({"e1": {"scores": []}}, {"e1": {"KXNFLRECYDS-X-Y-50": {"stat": "rec_yds", "line": 50}},
+                                                      "e2": {"KXNFLREC-X-Z-3": {"stat": "receptions", "line": 3}}})
+    assert q["e1"]["scores"] == [] and q["e1"]["players"][0]["ticker"] == "KXNFLRECYDS-X-Y-50"
+    assert q["e1"]["players"][0]["url"] == "https://kalshi.com/markets/kxnflrecyds"
+    assert q["e2"]["players"][0]["line"] == 3

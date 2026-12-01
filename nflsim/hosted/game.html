@@ -82,6 +82,17 @@ details.play[hidden] { display: none; }
 .qb .theta .badge { margin-left: 4px; }
 .recap { margin-top: 8px; color: var(--ink-2); }
 .recap b { color: var(--ink); }
+.pteams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; }
+.pteams h3 { margin: 0 0 6px; font-size: 16px; }
+.pteams td { vertical-align: top; }
+.pteams .who small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { display: inline-flex; gap: 5px; align-items: baseline; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 999px;
+  font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chip a { color: var(--ink-2); }
+.chip.edge { border-color: var(--accent); background: var(--accent-wash); }
+.chip.edge b { color: var(--accent); }
+@media (max-width: 620px) { .pteams tr > .proj { display: none; } }
 </style>
 </head>
 <body>
@@ -96,9 +107,16 @@ details.play[hidden] { display: none; }
   <section class="panel" id="head" aria-live="polite"><span class="muted">Pick a game.</span></section>
 
   <section class="markets" id="markets" hidden>
-    <div class="mkt-tabs" id="mkt" role="tablist" aria-label="Markets"><button type="button" role="tab" data-set="yards">QB passing yards</button><button type="button" role="tab" data-set="scores">Score</button>
+    <div class="mkt-tabs" id="mkt" role="tablist" aria-label="Markets"><button type="button" role="tab" data-set="yards">QB passing yards</button><button type="button" role="tab" data-set="scores">Score</button><button type="button" role="tab" data-set="players">Players</button>
       <span class="side" id="side" role="group" aria-label="Chances and prices for the yes or the no side"><button type="button" data-side="yes" title="Chance the line is reached; Kalshi's yes price">Yes</button><button type="button" data-side="no" title="Chance it isn't; Kalshi's no price (1 − the yes bid)">No</button></span></div>
     <div class="qbs" id="qbs" role="tabpanel"></div>
+    <section class="panel" id="players" role="tabpanel" hidden>
+      <div class="parts" id="pstat" role="group" aria-label="Stat"></div>
+      <div class="pteams" id="pteams"></div>
+      <div class="muted" style="font-size:12px;margin-top:8px">Each player's chance of reaching Kalshi's lines, from the same simulated
+        games as the rest of the page (his share of his team's targets and carries in recent games; players listed out are left out).
+        Price: what buying the side shown costs on Kalshi, before fees. Highlighted: the model's chance is 10+ points above it.</div>
+    </section>
     <section class="panel" id="lines" role="tabpanel" hidden>
         <div class="parts" id="parts" role="group" aria-label="Part of the game"></div>
       <div class="now-part" id="part-now"></div>
@@ -244,7 +262,7 @@ details.play[hidden] { display: none; }
 
 
   let shownEvent = null;
-  const CUES = ["#head h1", "#head .now", "#head .wp-lbl", "#head .box tbody tr", "#next tr", "#drive tr", "#mix", "#qbs h3", "#qbs .sub", "#qbs .theta", "#qbs tbody tr", "#lines-rows tr", "#part-now"];
+  const CUES = ["#head h1", "#head .now", "#head .wp-lbl", "#head .box tbody tr", "#next tr", "#drive tr", "#mix", "#qbs h3", "#qbs .sub", "#qbs .theta", "#qbs tbody tr", "#lines-rows tr", "#part-now", "#pteams tbody tr"];
   function render(d) { draw(d); cue(...CUES); }
 
   // which side the chances and prices are for: yes (the line is reached) or no (it isn't); no = 1 − yes, bought at 1 − the yes bid
@@ -275,7 +293,8 @@ details.play[hidden] { display: none; }
     $("play").hidden = post || pre;  // nothing left to play; before kickoff nobody knows who receives
     $("markets").hidden = false;
     $("mkt").hidden = post;  // over: the recap, not markets
-    if (post) { $("qbs").hidden = false; $("lines").hidden = true; } else showSet();
+    if (post) { $("qbs").hidden = false; $("lines").hidden = true; $("players").hidden = true; } else showSet();
+    renderPlayers(d);
     const team = (t, sc) => `<span${!pre && !post && d.ball && d.ball.team === t ? ` class="has" title="${esc(t)} has the ball"` : ""}><span class="abbr">${esc(t)}</span>${pre ? "" : `<span>${sc}</span>`}</span>`;
     const holder = (b) => b ? `${b.team} ${b.kick ? "receives" : "ball"}` : "";
     const age = d.feedTime ? Math.round((Date.now() - Date.parse(d.feedTime)) / 1000 - ((status && status.skew) || 0)) : null;
@@ -391,7 +410,7 @@ details.play[hidden] { display: none; }
   }
 
   // which set of markets is shown: QB passing yards or score (more can be added as tabs and panels)
-  const SETS = { yards: "qbs", scores: "lines" };
+  const SETS = { yards: "qbs", scores: "lines", players: "players" };
   let mset = SETS[store.get("live:markets")] ? store.get("live:markets") : "yards";
   function showSet() {
     document.querySelectorAll("#mkt button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.set === mset)));
@@ -439,6 +458,49 @@ details.play[hidden] { display: none; }
       return `<tr class="group"><th colspan="4">${title}${toggle}</th></tr>${(open ? all : close).map(row).join("")}`;
     }).join("");
   }
+  // players: each one's chance of reaching Kalshi's lines for a stat (d.players, d.playerLines), beside Kalshi's prices
+  const PSTATS = { rec_yds: "Receiving yards", receptions: "Receptions", rush_yds: "Rushing yards" };
+  let pstat = PSTATS[store.get("live:pstat")] ? store.get("live:pstat") : "rec_yds";
+  const { fullKey, gridChance } = nfl;
+  const unit = (v) => pstat === "receptions" ? `${Math.round(v)}` : `${Math.round(v)}`;
+  function renderPlayers(d) {
+    if (!d.players) {
+      $("pstat").innerHTML = "";
+      $("pteams").innerHTML = `<div class="muted">No player projections for this game yet.</div>`;
+      return;
+    }
+    $("pstat").innerHTML = Object.entries(PSTATS).map(([k, t]) => `<button type="button" data-pstat="${k}" aria-pressed="${k === pstat}">${t}</button>`).join("");
+    const grid = d.playerLines[pstat], pre = d.status === "pre";
+    const mk = ((((prices || {})[d.event] || {}).players) || []).filter((m) => m.stat === pstat);
+    const chance = (p, L) => gridChance(grid, p.p[pstat], L);
+    const nowOf = (p) => p.now[pstat];
+    const lab = (L) => isNo() ? `under ${L}` : `${L}+`;
+    $("pteams").innerHTML = d.players.map((t) => {
+      const rows = t.players.map((p) => ({ p, m: mk.filter((m) => m.team === t.team && fullKey(m.player) === fullKey(p.name)).sort((a, b) => a.line - b.line) }))
+        .filter(({ p, m }) => p.p[pstat] || m.length)
+        .sort((a, b) => (b.m.length > 0) - (a.m.length > 0) || b.p.stats[pstat].mean - a.p.stats[pstat].mean);
+      if (!rows.length) return "";
+      const body = rows.slice(0, 10).map(({ p, m }) => {
+        const s = p.stats[pstat], now = nowOf(p);
+        const chips = m.filter((k) => now < k.line).map((k) => {
+          const c = chance(p, k.line), b = buyAt(k), q = c == null ? null : sp(c);
+          const tip = `Kalshi ${p.name} ${lab(k.line)}: buy ${side} ${cents(b)} · sell ${side} ${cents(sellAt(k))} · last yes ${cents(k.last)} · model ${pct(q)}`;
+          return `<span class="chip${q != null && b != null && q - b >= 0.10 ? " edge" : ""}" title="${esc(tip)}">${lab(k.line)} <b>${pct(q)}</b> <a href="${esc(k.url)}" target="_blank" rel="noopener">${cents(b)}</a></span>`;
+        }).join("");
+        const done = m.filter((k) => now >= k.line).length;
+        return `<tr data-key="${esc(t.team)}-${esc(p.id)}-${pstat}"><td class="who">${esc(p.name)} <small>${esc(p.pos)}${pre ? "" : ` · ${unit(now)} now`}</small></td>
+          <td class="r num proj" title="${esc(`${PSTATS[pstat]}: 80% range ${unit(s.p10)}–${unit(s.p90)}, mean ${s.mean.toFixed(1)}`)}">${unit(s.median)} <small class="muted">${unit(s.p10)}–${unit(s.p90)}</small></td>
+          <td><div class="chips">${chips || (m.length ? `<span class="muted">every line cleared</span>` : `<span class="muted">—</span>`)}${done && chips ? `<span class="muted" style="font-size:12px">+${done} cleared</span>` : ""}</div></td></tr>`;
+      }).join("");
+      return `<section><h3>${esc(t.team)}</h3><table><thead><tr><th>Player</th><th class="r proj" title="Median at the end of the game, and its 80% range">Final</th><th>Kalshi lines: model chance · price</th></tr></thead><tbody>${body}</tbody></table></section>`;
+    }).join("") || `<div class="muted">No player projections for this stat.</div>`;
+  }
+  $("pstat").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pstat]");
+    if (!b || !last) return;
+    pstat = b.dataset.pstat; store.set("live:pstat", pstat); renderPlayers(last);
+  });
+
   const GROUPS = [["win", "Winner"], ["spread", "Winning margin"], ["total", "Total points"], ["team", "Team points"]];
   const shownAll = new Set();  // the groups showing every line
   $("lines-rows").addEventListener("click", (e) => {

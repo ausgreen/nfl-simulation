@@ -59,6 +59,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import kalshi
 from ..data import Dataset
 from ..live import espn
 from ..live.app import LiveModel, _f, summary
@@ -463,18 +464,23 @@ class Worker:
         self.put_json("summary.json", cards)
         if self.prices and (self.priced is None or time.monotonic() - self.priced >= self.prices_every):
             self.priced = time.monotonic()
+            props = None
             try:
                 quotes = self.prices(games)
-                if self.put_json("kalshi.json", quotes):
+                if self.props is not None:
+                    try:
+                        props = self.props(games)
+                    except Exception as e:  # the pages go without player prices this time
+                        self.log(f"props: {type(e).__name__}: {e}")
+                if self.put_json("kalshi.json", kalshi.with_players(quotes, props) if props else quotes):
                     skip = {g["event"] for g in games if not self._logs(g, now)}
                     self._record_prices(now, {ev: v for ev, v in quotes.items() if ev not in skip})
                     self.series.add_prices(now, quotes)
             except Exception as e:  # the page keeps the last prices
                 self.log(f"prices: {type(e).__name__}: {e}")
                 quotes = None
-            if self.props is not None and self.history is not None:
+            if props and self.history is not None:
                 try:
-                    props = self.props(games)
                     skip = {g["event"] for g in games if not self._logs(g, now)}
                     self._record_props(now, {ev: v for ev, v in props.items() if ev not in skip})
                 except Exception as e:  # logging only: never stops the worker

@@ -296,3 +296,27 @@ times its non-scramble share (`backtest.py SEASON --scrambles --label _scr3`).
 It wins back a little of the team correlation, not most of it: receptions stay ~0.1% worse than with the switch off
 in about every resample, against ~5% better QB rushing lines and ~1% better rushing lines overall. Kept on (it is
 the cleaner definition); the rest of the gap is unexplained.
+
+## Step 5: live (2026-12-01, branch `player-live`)
+
+- `players/live.py`: `player_setup(ds, season)` fits what the backtest fits, plus each player's shares and profile
+  after his latest game (a "next game" row through `tables.pregame`); ~2 s, cached in
+  `data/live/player_setup_<season>.pkl` (keyed by its code and the pbp / snaps / players files).
+  `game_players(ps, team, box, out, qb)`: the players active in any of the team's last 3 games, less those ESPN's
+  injury report lists as out, plus anyone in ESPN's box score (no history: his position's average share), with his
+  numbers so far; `chances(slate, ...)`: mean, 10th / 50th / 90th percentile, P(>= line) on a 5-yard / 1-catch grid.
+- `espn.add_summary` adds `skill` (receiving and rushing so far) and `inactive` (out); `espn.box` includes them, so a
+  late box score re-simulates the game as it does for passing.
+- `LiveModel.compute_state` runs the player layer in the same simulated games as the QB yards (its own random
+  stream: nothing else changes); the state has `players` and `playerLines`; the summary card a trimmed copy
+  (`card_players`: players with 1+ target or carry on average, at Kalshi's lines only; ~8 KB a game), which also
+  goes into the history log, so the model's player chances can be graded against Kalshi's later.
+- `kalshi.with_players`: kalshi.json (and the local `/api/kalshi`) carry each game's player markets as
+  `quotes[event]["players"]`.
+- Pages: the game page's **Players** tab (receiving yards / receptions / rushing yards: each player's projection and
+  his Kalshi lines with the model's chance and the price; 10+ points above the price highlighted); Model vs Kalshi
+  has a **Players** market filter (no likely-range band for players yet: the QB form range doesn't apply).
+
+Not yet: watch-list and paper-trading support for player markets; players who leave the game live (only the
+exit hazard; no `out` from the feed); a player traded since his last game shows on his old team until he plays.
+Simulation time: ~1.4 s a game state (was ~1.1).
