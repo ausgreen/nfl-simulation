@@ -23,7 +23,7 @@ uv run nflsim feed race <file.jsonl.gz> [--hours H]   # every fast source side b
 uv run nflsim worker [--out site] [--replay <rec> --speed 10] [--once]   # hosted worker (see below)
 uv run nflsim worker --publish r2 [--once]   # publish to R2 (needs `uv sync --extra hosted` and R2_* env vars)
 uv run nflsim worker --out site --serve 8787 [--procs N]   # fastest local set-up: pages + pushed updates on :8787
-uv run nflsim worker --feed espn                       # live games from ESPN only (default: Kalshi's live data, ESPN as fallback; also `live serve --feed`)
+uv run nflsim worker --feed kalshi                     # live games from Kalshi's live data, ESPN as fallback (default: ESPN only, since 2026-11-30; also `live serve --feed`)
 deploy/push.sh <server-ip>               # deploy the worker to the Hetzner server (docs/deploy.md) — ask first
 uv run pytest                            # ~11 s; `-m "not slow"` skips the tests that run the simulator
 ```
@@ -118,9 +118,10 @@ Score bins split one-score games at 3 points (9 bins, `tables.set_score_bins`); 
 clock phases (`tables.set_clock_bins`); the clock to the next snap is keyed by score (`ELAPSED_BY_SCORE`). See
 `docs/model-improvements.md` for both improvement passes (v3 unchanged: no feature tried beat noise) and
 `experiments/model_improve/` for the season backtest harness (`backtest.py`, `compare.py`, `reliability.py`,
-`upsets.py`). `tables.SEASON_HALF_LIFE`, `teams.ANCHOR_LINE_BIAS`, `tables.SCRAMBLES` (scrambles as a dropback outcome)
-and `tables.KICKOFF_RULE` (the clock after a score from seasons under the 2025 kickoff rule) were tried and are off
-(`docs/future-work.md`).
+`upsets.py`). `tables.SEASON_HALF_LIFE`, `teams.ANCHOR_LINE_BIAS` and `tables.KICKOFF_RULE` (the clock after a score
+from seasons under the 2025 kickoff rule) were tried and are off (`docs/future-work.md`). `tables.SCRAMBLES`
+(scrambles as a dropback outcome with their own gains, a team scramble rating `teams.METRICS["scr"]`, the pass rating
+on throws only) is on since 2026-11-30 (`docs/player-model.md`).
 
 ## Caches (`data/live/`, gitignored except `wf_rows.parquet`)
 

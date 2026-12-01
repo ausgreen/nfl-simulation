@@ -30,7 +30,7 @@ import pandas as pd
 
 from . import tables as T
 
-TEAM_COLS = ["pass", "sack", "int", "comp", "run", "pace", "delta", "form_mean", "form_sd",
+TEAM_COLS = ["pass", "sack", "int", "comp", "run", "pace", "scr", "delta", "form_mean", "form_sd",
              "lead_pass", "trail_pass", "def_to", "pull"]
 LATE = 300.0  # the coach columns' "late": the last 5:00 of regulation
 # what happened on a snap (record=True): codes into EVENTS
@@ -245,10 +245,11 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             f_comp = np.exp(tp["comp"][rp, pp] + dp)
             f_sack = np.exp(tp["sack"][rp, pp] - dp)
             f_int = np.exp(tp["int"][rp, pp] - dp)
+            f_scr = np.exp(tp["scr"][rp, pp])  # the team's scrambling (teams.METRICS "scr"; 0 with SCRAMBLES off)
             # outcomes: comp, inc, sack, int, int_td, comp_fum, sack_fum, scramble, scr_fum (tables.PASS_OUT; no
             # scrambles in tables fit with SCRAMBLES off)
             one = np.ones(len(ip))
-            q = q * np.column_stack([f_comp, one, f_sack, f_int, f_int, f_comp, f_sack, one, one])[:, :q.shape[1]]
+            q = q * np.column_stack([f_comp, one, f_sack, f_int, f_int, f_comp, f_sack, f_scr, f_scr])[:, :q.shape[1]]
             o = T.sample_rows(rng, q)
             # comp, inc, sack, int, int (TD), fumble x2, scramble (shown as a run), its fumble
             ev[ip] = np.array([0, 1, 2, 3, 3, 4, 4, 5, 4], dtype=np.int8)[o]

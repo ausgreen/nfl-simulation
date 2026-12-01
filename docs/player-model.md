@@ -229,3 +229,70 @@ every scramble to the QB.
 It fixes QB rushing, and QB passing lines don't get worse, but receptions get a little worse in every resample of
 both seasons: completions rise by 0.3-0.4 a team-game (21.4 vs 20.5 actual in 2025, 21.5 vs 21.2 in 2024), on top of
 a count that was already a little high. Left off for now; the next thing to find is why the switch adds completions.
+
+### Why the switch adds completions (2026-11-29)
+
+`experiments/player_model/scr_volume.py` (per team-game, every game of the season, each mode anchored afresh),
+`scr_table.py` (the pass-result table's chances over real dropbacks), `scr_ratings.py` (team rating columns).
+
+| per team-game | 2025 off / on / on with off's ratings (real) | 2024 off / on / on with off's ratings (real) |
+|---|---|---|
+| passes thrown | 32.74 / 33.09 / 32.84 (32.05) | 32.71 / 33.10 / 32.84 (32.74) |
+| completions | 21.21 / 21.51 / 21.27 (20.62) | 21.29 / 21.65 / 21.39 (21.38) |
+| scrambles | - / 1.77 / 1.76 (2.00) | - / 1.62 / 1.62 (1.95) |
+| designed runs + scrambles | 26.26 / 26.03 / 26.22 (26.04) | 26.54 / 26.25 / 26.45 (26.25) |
+| snaps | 62.47 / 62.56 / 62.53 (~61.3) | 62.73 / 62.79 / 62.77 (~62.2) |
+
+The completion rate doesn't change (0.65 in every mode); the extra completions are extra throws, and total snaps
+barely move. The table is calibrated where it was fit (2020-24 scrambles: 4.69% of dropbacks vs 4.67% real), but
+scrambles have risen every year (4.0% of dropbacks in 2019, 5.5% in 2025) while dropbacks fell. Most of the gap is in
+the team ratings: with the switch on, a scramble counts as a pass call, so the 2025 teams' mean pass rating moves
+from -0.025 to -0.006 (their scrambles look like a lean to pass), while the engine still splits those dropbacks with
+the league's scramble rate, so most of them become throws. A team's scrambling is rated nowhere. With the switch off,
+the same plays raise the run rating instead (+0.022 vs -0.016).
+
+The fix this points to: a team scramble rating (per-dropback residual, offense + defense, like sack and int) scaling
+the scramble outcome in the engine, so a scrambling team's extra dropbacks come out as scrambles. Separately, both
+modes throw too much in 2025 (+0.7 a team-game with the switch off) and run about a snap a game too many: the
+league's decline in dropbacks and completion rate, which a 5-season table with equal weights lags behind.
+
+### With a team scramble rating (2026-11-29)
+
+`teams.METRICS["scr"]`: scrambles per dropback, offense + defense residuals like sack and int (400 pseudo-plays),
+scaling the engine's scramble outcomes (`f_scr`); always 0 with the switch off, so nothing changes then.
+`backtest.py SEASON --scrambles --label _scr2`.
+
+| | 2025 base / scr / scr2 (actual) | 2024 base / scr / scr2 (actual) |
+|---|---|---|
+| receptions per team-game | 21.07 / 21.36 / 21.10 (20.45) | 21.14 / 21.51 / 21.25 (21.22) |
+| receptions lines, Brier | 0.07266 / 0.07307 / 0.07279 | 0.07581 / 0.07599 / 0.07591 |
+| QB rushing lines, Brier | 0.0687 / 0.0678 / 0.0653 | 0.0755 / 0.0746 / 0.0714 |
+| QB rushing yards a game | 11.9 / 15.7 / 17.1 (15.5) | 12.7 / 14.9 / 16.4 (17.3) |
+| QB passing lines, Brier | 0.12195 / 0.12155 / 0.12165 | 0.12790 / 0.12783 / 0.12820 |
+| team receptions, corr with actual | 0.228 / 0.147 / 0.207 | 0.161 / 0.112 / 0.132 |
+
+scr2 vs base: QB rushing lines better in 98% / 100% of game resamples, all rushing lines in 99% / 98%; receptions
+still worse (better in 0% / 1%), though the level is back to base's. What's left is telling teams apart: with the
+switch on, the simulated team receptions follow the real ones less (correlation above). Probably (not tested) the pass rating then
+measures dropbacks (scrambles included) rather than throws, and a team's dropback lean predicts its throws worse than
+its throw lean did.
+
+`scr_volume.py 2025` with the rating: scrambles 2.01 a team-game (real 2.00; 1.77 without it), passes thrown 32.82
+(off 32.74, on without the rating 33.09, real 32.05).
+
+### Pass rating on throws only (`teams.PASS_RATING_THROWS`, 2026-11-29)
+
+With the switch on, the pass residual leaves scrambles out: a throw vs a run, against the call table's pass share
+times its non-scramble share (`backtest.py SEASON --scrambles --label _scr3`).
+
+| | 2025 base / scr2 / scr3 | 2024 base / scr2 / scr3 |
+|---|---|---|
+| team receptions, corr with actual | 0.228 / 0.207 / 0.215 | 0.161 / 0.132 / 0.136 |
+| receptions lines, Brier (scr3 vs base: better in) | 0.07262 / - / 0.07271 (2%) | 0.07583 / - / 0.07594 (1%) |
+| receptions, scr3 vs scr2 | 0.07269 -> 0.07265 (83%) | 0.07589 -> 0.07589 (45%) |
+| QB rushing lines, scr3 vs base | 0.06861 -> 0.06532 (98%) | 0.07546 -> 0.07133 (100%) |
+| QB passing lines, base / scr3 | 0.12195 / 0.12183 | 0.12790 / 0.12814 |
+
+It wins back a little of the team correlation, not most of it: receptions stay ~0.1% worse than with the switch off
+in about every resample, against ~5% better QB rushing lines and ~1% better rushing lines overall. Kept on (it is
+the cleaner definition); the rest of the gap is unexplained.
