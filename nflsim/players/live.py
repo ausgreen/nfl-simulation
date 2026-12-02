@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 from ..data import Dataset
-from ..nflverse import nflverse_dir
+from ..nflverse import FRANCHISE, nflverse_dir
 from ..sim.data import player_pbp_dir, sim_pbp_dir
 from . import data as PD
 from . import tables as PT
@@ -48,6 +48,7 @@ class PlayerSetup:
     carry_mult: pd.DataFrame
     no_target: tuple
     priors: dict
+    dbs: pd.DataFrame | None = None  # each team's usual starting DBs: team, name, key, pay (db_starters)
 
 
 def name_key(name: str) -> str:
@@ -64,7 +65,8 @@ def _key(ds: Dataset, season: int) -> tuple:
                        + (here.parent / "sim" / "tables.py").read_bytes()).hexdigest()
     files = [d / f"pbp_{s}.parquet" for s in range(season - WINDOW - 1, season + 1)
              for d in (player_pbp_dir(ds), sim_pbp_dir(ds))]
-    files += [nflverse_dir(ds) / "snaps.csv", nflverse_dir(ds) / "players.csv"]
+    files += [nflverse_dir(ds) / "snaps.csv", nflverse_dir(ds) / "players.csv", nflverse_dir(ds) / CONTRACTS]
+    files += [nflverse_dir(ds) / "snap_counts" / f"snap_counts_{s}.parquet" for s in (season - 1, season)]
     return code, tuple((p.name, p.stat().st_mtime) for p in files if p.exists())
 
 
@@ -118,7 +120,12 @@ def player_setup(ds: Dataset, season: int, cache: bool = True, log=print) -> Pla
     out["key"] = out.name.map(name_key)
     keep = ["player_id", "name", "key", "team", "pos", "recent", "recent_t", "recent_c", "p_target", "p_carry"] + \
         [f"prof{i}" for i in range(len(PT.OUTCOMES))]
-    ps = PlayerSetup(season, out[keep].reset_index(drop=True), mt, mc, no_target, pri)
+    try:
+        dbs = db_starters(ds, season)
+    except Exception as e:  # no adjustment for missing DBs
+        log(f"players: no DB starters for {season}: {e}")
+        dbs = None
+    ps = PlayerSetup(season, out[keep].reset_index(drop=True), mt, mc, no_target, pri, dbs)
     if cache:  # written whole then renamed: other processes may be reading it
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -214,3 +221,71 @@ def chances(slate: Slate, row: int, team: int, players: pd.DataFrame, min_touche
                   if (c != "rush_yds" or car >= 0.2 or now["carries"]) and (c == "rush_yds" or tgt >= 0.2 or now["targets"])}
         out.append(r)
     return sorted(out, key=lambda r: -(r["stats"]["rec_yds"]["mean"] + r["stats"]["rush_yds"]["mean"]))
+
+
+# Points the opposing offense scores beyond the line's implied points when a team's usual starting DBs are listed out:
+# per DB, and per % of the salary cap his contract pays a year (raw APY / that season's cap). 2019-25, 3,035
+# team-games, the injury report's out list (experiments/player_signal/quality.py, docs/player-model.md). Fit on 2019-22,
+# it beat a placebo (the same shifts on random games) in a 2024-25 backtest: spread Brier in-game in 92% of game
+# resamples, total in 97%. A 5%-of-cap DB out: about +1.2 points.
+MISS_DB_COUNT, MISS_DB_PAY = -0.04, 0.256
+DB_POS = {"CB", "S", "DB", "FS", "SS"}
+CONTRACTS = "quality/historical_contracts.parquet"
+# salary cap by season, $M (2026: the league's projection)
+CAP = {2017: 167.0, 2018: 177.2, 2019: 188.2, 2020: 198.2, 2021: 182.5, 2022: 208.2, 2023: 224.8, 2024: 255.4,
+       2025: 279.2, 2026: 301.2}
+NO_CONTRACT_PAY = 0.5  # % of the cap, about a minimum deal
+
+
+def db_pay(ds: Dataset, season: int) -> dict:
+    """{pfr id: the APY of the contract a DB is on in `season`, as a % of that season's cap} (nflverse contracts)."""
+    path = nflverse_dir(ds) / CONTRACTS
+    if not path.exists():
+        return {}
+    pl = pd.read_csv(nflverse_dir(ds) / "players.csv", usecols=["gsis_id", "pfr_id"]).dropna()
+    g2p = dict(zip(pl.gsis_id, pl.pfr_id))
+    ct = pd.read_parquet(path, columns=["gsis_id", "position", "year_signed", "contract_history"])
+    ct = ct[ct.position.isin(["CB", "S"]) & ct.gsis_id.isin(g2p)]
+    ct = ct.sort_values("year_signed").drop_duplicates("gsis_id", keep="last")
+    cap = CAP.get(season, CAP[max(CAP)])
+    out = {}
+    for gid, hist in zip(ct.gsis_id, ct.contract_history):
+        cur = [h for h in (hist if hist is not None else ()) if h.get("year_signed") and h.get("apy")
+               and h.get("contract_type") not in ("Practice", "", None)
+               and h["year_signed"] <= season < h["year_signed"] + max(h.get("yrs") or 1, 1)]
+        if cur:
+            out[g2p[gid]] = 100 * max(cur, key=lambda h: h["year_signed"])["apy"] / cap
+    return out
+
+
+def db_starters(ds: Dataset, season: int) -> pd.DataFrame:
+    """Each team's usual starting DBs: 60%+ of the defense's snaps in 2+ of its last RECENT games (this season's and
+    last's), with their pay (`db_pay`)."""
+    files = [nflverse_dir(ds) / "snap_counts" / f"snap_counts_{s}.parquet" for s in (season - 1, season)]
+    files = [f for f in files if f.exists()]
+    if not files:
+        return pd.DataFrame(columns=["team", "name", "key", "pay"])
+    sn = pd.concat([pd.read_parquet(f, columns=["game_id", "season", "game_type", "week", "team", "player",
+                                                "pfr_player_id", "position", "defense_pct"]) for f in files])
+    sn = sn[sn.game_type == "REG"].copy()
+    sn["team"] = sn.team.replace(FRANCHISE)
+    games = sn[["game_id", "team", "season", "week"]].drop_duplicates().sort_values(["season", "week"])
+    last = games.groupby("team").tail(RECENT)[["game_id", "team"]]
+    db = sn[sn.position.isin(DB_POS) & (sn.defense_pct >= 0.6)].merge(last, on=["game_id", "team"])
+    st = db.groupby(["team", "pfr_player_id"]).agg(n=("game_id", "size"), name=("player", "last")).reset_index()
+    st = st[st.n >= 2]
+    st["pay"] = st.pfr_player_id.map(db_pay(ds, season)).fillna(NO_CONTRACT_PAY)
+    st["key"] = st.name.map(name_key)
+    return st[["team", "name", "key", "pay"]].reset_index(drop=True)
+
+
+def missing_db_points(ps: PlayerSetup, team: str, out) -> tuple[float, list]:
+    """Points the team's opponent gains beyond the implied points for the team's usual starting DBs listed out, and
+    their names."""
+    if ps.dbs is None or not out:
+        return 0.0, []
+    keys = {name_key(n) for n in out}
+    m = ps.dbs[(ps.dbs.team == team) & ps.dbs.key.isin(keys)]
+    if not len(m):
+        return 0.0, []
+    return MISS_DB_COUNT * len(m) + MISS_DB_PAY * float(m.pay.sum()), list(m.name)

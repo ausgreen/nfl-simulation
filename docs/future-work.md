@@ -244,3 +244,10 @@ weighting, gradient boosting, a spread model); none cleared noise (CRPS differen
 **Why it waits.** With form, opponent, weather and lines, v3 is at its floor. What the market has is news.
 
 **Next step.** New inputs: injuries and receivers available, or a season of Kalshi closing prices as a feature.
+
+## Player quality from pay needs a normalization curve
+
+Raw contract APY (% of cap) as a player-quality measure (`experiments/player_signal/dback_quality.py`) mixes how good
+a player is with when and how he signed: rookie deals are set by draft slot, veterans on minimum deals, old big
+contracts for declining players. Fit a curve by seniority (contract type, years since signing, age) and against
+stats (coverage, pressures, snaps) and use pay relative to it. See docs/player-model.md, "Missing good defensive backs".

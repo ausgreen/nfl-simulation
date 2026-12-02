@@ -84,3 +84,16 @@ def test_missing_yards_for_listed_out_receivers_and_backs_not_qbs():
     y, _ = PL.missing_yards(ps, "TB", ["Bucky Irving"])
     assert abs(y - (PL.MISS_TARGET_YDS * 0.10 + PL.MISS_CARRY_YDS * 0.60)) < 1e-9
     assert PL.missing_yards(ps, "TB", None) == (0.0, [])
+
+
+def test_missing_db_points_for_listed_out_starting_dbs():
+    ps = _setup()
+    ps.dbs = pd.DataFrame({"team": ["TB", "TB", "DAL"], "name": ["Jamel Dean", "Antoine Winfield Jr.", "Trevon Diggs"],
+                           "pay": [2.0, 6.0, 7.0]})
+    ps.dbs["key"] = ps.dbs.name.map(PL.name_key)
+    pts, names = PL.missing_db_points(ps, "TB", ["Antoine Winfield", "Chris Godwin", "Trevon Diggs"])
+    assert names == ["Antoine Winfield Jr."]  # TB's only; not a receiver, not another team's DB
+    assert abs(pts - (PL.MISS_DB_COUNT + PL.MISS_DB_PAY * 6.0)) < 1e-9
+    assert PL.missing_db_points(ps, "TB", None) == (0.0, [])
+    ps.dbs = None
+    assert PL.missing_db_points(ps, "TB", ["Jamel Dean"]) == (0.0, [])

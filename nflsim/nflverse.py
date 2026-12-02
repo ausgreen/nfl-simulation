@@ -7,6 +7,7 @@ past seasons. These files cover every team, which the model needs.
 from __future__ import annotations
 
 import io
+import os
 import urllib.request
 from pathlib import Path
 
@@ -16,6 +17,9 @@ from .data import Dataset
 
 STATS_URL = "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{season}.csv"
 SCHEDULE_URL = "https://github.com/nflverse/nfldata/raw/refs/heads/master/data/games.csv"
+# for the missing-DB adjustment (players.live.missing_db_points): snap counts with the defense columns, and contracts
+SNAPS_URL = "https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_{season}.parquet"
+CONTRACTS_URL = "https://github.com/nflverse/nflverse-data/releases/download/contracts/historical_contracts.parquet"
 FIRST_SEASON = 2010
 
 PASSING_COLUMNS = ["season", "week", "season_type", "game_id", "player_id", "player_display_name", "position",
@@ -58,6 +62,34 @@ def fetch(ds: Dataset, seasons=None, log=print) -> None:
     passing.sort_values(["season", "week", "game_id", "team"]).to_csv(existing, index=False)
     n = fetch_schedules(ds)
     log(f"wrote {existing} ({len(passing)} rows) and schedules.csv ({n} games)")
+    try:
+        fetch_defense(ds, seasons, log)
+    except Exception as e:  # the adjustment is skipped without them; the rest doesn't need them
+        log(f"snap counts / contracts not refreshed: {e}")
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Written whole then renamed: worker processes may be reading it."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def fetch_defense(ds: Dataset, seasons, log=print) -> None:
+    """Snap counts (with the defense columns) for the latest seasons fetched, and last season's if missing, into
+    data/nflverse/snap_counts/; contracts into data/nflverse/quality/. Both gitignored."""
+    d = nflverse_dir(ds)
+    (d / "snap_counts").mkdir(exist_ok=True)
+    (d / "quality").mkdir(exist_ok=True)
+    last = max(seasons)
+    want = {last} | {s for s in (last - 1,) if not (d / "snap_counts" / f"snap_counts_{s}.parquet").exists()}
+    for season in sorted(want):
+        try:
+            _write(d / "snap_counts" / f"snap_counts_{season}.parquet", _download(SNAPS_URL.format(season=season)))
+        except urllib.error.HTTPError as e:  # a season not started yet
+            log(f"snap counts {season}: {e}")
+    _write(d / "quality" / "historical_contracts.parquet", _download(CONTRACTS_URL))
+    log(f"wrote snap counts ({', '.join(map(str, sorted(want)))}) and contracts")
 
 
 def fetch_schedules(ds: Dataset) -> int:

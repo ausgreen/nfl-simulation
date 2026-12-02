@@ -51,6 +51,8 @@ def parse():
     ap.add_argument("--anchor-n", type=int, default=500)
     ap.add_argument("--limit", type=int)
     ap.add_argument("--wf", default="wf_base", help="the QB expectations: data/live/analysis/model_improve/<WF>.parquet")
+    ap.add_argument("--pts", help="points added to a team's implied points: data/live/analysis/model_improve/<PTS>.parquet "
+                                  "(game_id, team, dpts)")
     return ap.parse_args()
 
 
@@ -93,6 +95,10 @@ def main():
         games.append(dict(game_id=gid, home=h, away=aw, s0=s0, s1=s1, mu0=mu[(gid, s0)], mu1=mu[(gid, s1)],
                           imp0=sched.imp0[gid], imp1=sched.imp1[gid]))
     games = pd.DataFrame(games)
+    if a.pts:
+        dp = pd.read_parquet(f"data/live/analysis/model_improve/{a.pts}.parquet").set_index(["game_id", "team"]).dpts
+        for k, side in (("imp0", "home"), ("imp1", "away")):
+            games[k] += dp.reindex(list(zip(games.game_id, games[side]))).fillna(0.0).to_numpy()
     if a.limit:
         games = games.head(a.limit)
     an = PG.game_params(su, games, n=a.anchor_n)

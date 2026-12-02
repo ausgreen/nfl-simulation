@@ -399,3 +399,89 @@ starter:
 The directions are the expected ones, but only the front's effect on sacks clears noise (about 0.13 fewer sacks a
 game), and nothing reaches the opposing QB's yards: v3 (which has the opponent's recent pass defense) and the lines
 already have whatever there is. Not added, for the same reasons as the linemen.
+
+## Missing good defensive backs: quality-weighted (2026-12-02)
+
+`experiments/player_signal/dback_quality.py` (needs `data/nflverse/quality/`: nflverse's `contracts` and
+`pfr_advstats` weekly defense releases, gitignored): the same usual starting DBs as `defense.py`, 2019-25 (3,061
+team-games), but each missing one weighted by quality, with the count of missing starters as a control (so the
+quality term is what a good one adds over an average one):
+
+- pay: the APY of his contract that season as a % of the cap (raw, see the note below);
+- coverage: (league - his) yards/target allowed, from earlier games this season and last (shrunk to the league
+  with 80 targets), times his targets per game: yards saved per game (-16 to +14 among the missing);
+- a 4%+-of-cap DB out (283 games didn't play, 113 listed Out).
+
+| | didn't play | listed Out |
+|---|---|---|
+| opposing points vs implied, per % of cap | **+0.27 (0.10)**, both halves +0.27 | +0.36 (0.17) |
+| per yard/game of coverage saved | +0.13 (0.09) | **+0.36 (0.15)** |
+| a 4%+ DB out | +1.3 (0.6) | +1.1 (1.0) |
+| opposing QB yards vs v3, per yard/game of coverage | +0.8 (0.7) | +2.1 (1.2), both halves + |
+| per % of cap | +0.3 (0.8) | +0.9 (1.4) |
+| completions per throw, a 4%+ DB out | +0.7 pts (0.6) | +1.0 pts (1.0) |
+
+Unlike the snap-only counts, quality shows: the opponent scores more than the closing line implied when a well-paid
+or good-in-coverage DB sits (a 4%+-of-cap DB: about +1.3 points), so the lines seem to underprice it a little. The QB's
+yards lean the expected way (a DB saving 5 yards/game, listed Out: about +10) but within noise. Several cells were
+tested; t of 2-2.7 needs the out-of-sample and backtest checks before any of it goes in.
+
+**Note: pay needs a normalization curve.** Raw APY ranks players by when and how they were signed as much as by
+how good they are: rookie deals (fixed by draft slot, a good 2nd-year starter is paid ~0.5%), veterans on minimum
+deals, and old big contracts for declining players. Normalize by seniority (contract type: drafted / rookie
+extension / veteran, years since signing, age) and against stats (coverage, snaps), e.g. pay relative to what
+players of the same contract stage are paid, before trusting it as a quality measure.
+
+## Quality-weighted absences, every group, out of sample and backtested (2026-12-02)
+
+`experiments/player_signal/quality.py` repeats `dback_quality.py` for the secondary (DB), linebackers (LB), the
+defensive line (DL) and the offensive line (OL), 2019-25, with:
+
+- a normalized pay measure (a veteran deal's APY as a % of the cap in the year it was signed; on a rookie deal, the
+  median next deal of players drafted in the same round and group, from deals signed before that season);
+- pass-rush pressures per game (DL, LB) beside coverage (DB, LB); no per-player stats exist for the OL;
+- an out-of-sample check: fit 2019-22, apply count + quality terms to 2023-25, % of game resamples where the squared
+  error beats no adjustment (`data/live/analysis/quality/summary.parquet` has every cell).
+
+What the quality measures are worth (players with 8+ games, 2019-25, rank correlations): pay is stable year to year
+(raw 0.72, normalized 0.81), pressures too (0.87), and they agree (DL 0.42 raw / 0.48 normalized; LB 0.31 / 0.35).
+Coverage yards per target is noise: 0.13 year to year, ~0.03 with pay. Normalizing pay helps a little against
+pressures; it didn't improve any outcome fit.
+
+Results, by group (outcome: the opposing offense's for defenders, the line's own offense for the OL):
+
+- DB: points vs implied rise with the quality of who's out: per % of cap raw +0.24 (0.10), 80% better out of sample
+  (didn't play); listed Out, coverage-weighted +0.36 (0.15), 98% better. QB yards: nothing out of sample.
+- LB: missing LBs good in coverage go with *fewer* opposing QB yards (t -3.0, -2.3) and fail out of sample (30%,
+  2%): noise. Pay and pressures: nothing.
+- DL: nothing (pressure-weighted points -1.2 (1.0), sacks nothing; 2-5% better or worse out of sample, small n).
+- OL: nothing; the pay-weighted adjustment is worse out of sample on points (0-1%).
+
+Backtest (2024-25, `experiments/model_improve/backtest.py --pts`, on top of the missing receivers `base@miss`): each
+team's implied points shifted by the listed-Out DB terms fit on 2019-22 (218 team-games 2023-25, -1.3 to +3.4 points),
+re-anchored. Since the shift adds +0.25 points on average and the model's totals already run 1.3 low, a placebo arm
+puts the same shifts on random team-games:
+
+| Brier, better in % of resamples | pay-weighted vs base | coverage vs base | placebo vs base | pay vs placebo |
+|---|---|---|---|---|
+| spread, pregame | 55% | 43% | 20% | 79% |
+| spread, in-game | 82% | 93% | 27% | 92% |
+| total, pregame | 79% | 73% | 53% | 73% |
+| total, in-game | 98% | 55% | 43% | 97% |
+| win, in-game | 57% | 98% | 68% | 39% |
+| QB lines, pregame | 97% | 83% | 97% | 50% |
+
+The QB-line gain is in the placebo too (a points shift, not the DBs). The spread and total gains aren't: pay-weighted
+beats the placebo in 92% (spread, in-game) and 97% (total, in-game). Brier changes are 0.0002-0.001: small, only ~8%
+of team-games have a DB starter listed Out. Adopted (2026-12-02): pay-weighted listed-Out DBs as a points shift before anchoring, refit on 2019-25
+(-0.04 per DB, +0.256 per % of cap; raw pay, coverage is unstable): `players.live.missing_db_points`, applied in
+`LiveModel.game_params` to the opponent's implied points, shown on the game page under the QB who faces them.
+It needs `data/nflverse/snap_counts/` and `quality/historical_contracts.parquet`, which `nflverse.fetch` now refreshes
+(the worker's daily refresh too); without them there's no shift.
+
+Added after (same script): a tackling stat for LB and DL (tackles not missed per game vs a league-average tackler,
+missed rate shrunk with 30 attempts) and yards per run beyond the ratings as an outcome. In sample, the run game
+leans the expected way: a missing DL's pay +0.04 yds/carry per % of cap (t 2.1, didn't play), tackling-weighted
+LB +0.48 (1.9) and DL listed Out +2.2 (2.2, 55 games); none holds out of sample (48%, 22%/1%, 70%), and none moves
+points or QB yards. Listed-Out front starters are rare (2023-25: 120 LB, 55 DL team-games), and edge rushers are
+often listed as OLB in the snap counts, which mixes them into the LBs.

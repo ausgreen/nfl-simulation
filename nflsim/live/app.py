@@ -260,8 +260,9 @@ class LiveModel:
             self.last.clear()
 
     def missing(self, s: dict) -> dict | None:
-        """{team: (yards, names)}: the change to each QB's expected yards for his team's missing receivers and backs
-        (players.live.missing_yards, from the injury report's out list); None without a summary (no list yet)."""
+        """{team: (yards, names, points, DB names)}: the change to the team's QB's expected yards for its missing
+        receivers and backs (players.live.missing_yards), and the points its opponent gains for its missing starting
+        DBs (players.live.missing_db_points), from the injury report's out list; None without a summary (no list yet)."""
         if "inactive" not in s:
             return None
         try:
@@ -269,12 +270,13 @@ class LiveModel:
         except Exception:
             traceback.print_exc()
             return None
-        return {t: PL.missing_yards(ps, t, (s.get("inactive") or {}).get(t)) for t in (s["home"], s["away"])}
+        out = s.get("inactive") or {}
+        return {t: PL.missing_yards(ps, t, out.get(t)) + PL.missing_db_points(ps, t, out.get(t)) for t in (s["home"], s["away"])}
 
     def game_params(self, s: dict) -> tuple[pd.Series, dict]:
         """Anchored simulator parameters for the game (cached), and the expected starters. Each QB's expected yards
-        include his team's missing players (`missing`): anchored again when that changes before kickoff, or when the
-        game was first anchored without the out list."""
+        include his team's missing players, and each team's implied points the opponent's missing DBs (`missing`):
+        anchored again when that changes before kickoff, or when the game was first anchored without the out list."""
         season, week, home, away = s["season"], s["week"], s["home"], s["away"]
         gid = f"{season}_{week:02d}_{away}_{home}"
         p = self.preds(season, week)
@@ -282,7 +284,9 @@ class LiveModel:
         adj = {t: (miss or {}).get(t, (0.0, []))[0] for t in (home, away)}
         qbs = {t: (p.loc[t, "qb"], p.loc[t, "player_id"], float(p.loc[t, "mu"]) + adj[t]) if t in p.index
                else (None, None, 230.0 + adj[t]) for t in (home, away)}
-        key = None if miss is None else tuple(round(adj[t], 1) for t in (home, away))
+        opp = {home: away, away: home}
+        pts = {t: (miss or {}).get(opp[t], (0.0, [], 0.0, []))[2] for t in (home, away)}  # the other team's DBs
+        key = None if miss is None else tuple(round(v, 1) for t in (home, away) for v in (adj[t], pts[t]))
         had = self.param_keys.get(gid, None)
         if gid in self.params and key is not None and had != key and (had is None or s.get("status") == "pre"):
             self.params.pop(gid)
@@ -293,6 +297,7 @@ class LiveModel:
             sched = PG.implied(pd.read_csv(self.ds.data_dir / "nflverse" / "schedules.csv"))
             line = sched[sched.game_id == gid]
             imp0, imp1 = (float(line.imp0.iloc[0]), float(line.imp1.iloc[0])) if len(line) else (np.nan, np.nan)
+            imp0, imp1 = imp0 + pts[home], imp1 + pts[away]
             games = pd.DataFrame({"game_id": [gid], "home": [home], "away": [away], "mu0": [qbs[home][2]],
                                   "mu1": [qbs[away][2]], "imp0": [imp0], "imp1": [imp1]})
             an = PG.game_params(su, games, n=1500)
@@ -492,8 +497,10 @@ class LiveModel:
         for t, (name, y, out) in ((1, (n1, y1, out1)), (0, (n0, y0, out0))):
             fy = full_y[0, :, t]
             m = miss.get(teams[t])
+            o = miss.get(teams[1 - t])  # the defense he faces
             qb.append({"team": teams[t], "qb": name, "yds": y, "out": out, "mu": float(an[f"mu{t}"]),
                        "missing": {"yds": round(m[0], 1), "names": m[1]} if m and m[1] else None,
+                       "missingDb": {"pts": round(o[2], 1), "names": o[3]} if o and len(o) > 3 and o[3] else None,
                        "median": float(np.median(fy)), "p10": float(np.percentile(fy, 10)),
                        "p90": float(np.percentile(fy, 90)),
                        "lines": [{"line": L, "p": float(np.mean(fy >= L)), "lo": float(np.mean(band_y[0, :, t] >= L)),
