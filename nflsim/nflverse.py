@@ -77,7 +77,8 @@ def _write(path: Path, data: bytes) -> None:
 
 def fetch_defense(ds: Dataset, seasons, log=print) -> None:
     """Snap counts (with the defense columns) for the latest seasons fetched, and last season's if missing, into
-    data/nflverse/snap_counts/; contracts into data/nflverse/quality/. Both gitignored."""
+    data/nflverse/snap_counts/; contracts into data/nflverse/quality/ (both gitignored); and those seasons' rows of
+    snaps.csv (`update_snaps`)."""
     d = nflverse_dir(ds)
     (d / "snap_counts").mkdir(exist_ok=True)
     (d / "quality").mkdir(exist_ok=True)
@@ -89,7 +90,31 @@ def fetch_defense(ds: Dataset, seasons, log=print) -> None:
         except urllib.error.HTTPError as e:  # a season not started yet
             log(f"snap counts {season}: {e}")
     _write(d / "quality" / "historical_contracts.parquet", _download(CONTRACTS_URL))
-    log(f"wrote snap counts ({', '.join(map(str, sorted(want)))}) and contracts")
+    n = update_snaps(ds, want)
+    log(f"wrote snap counts ({', '.join(map(str, sorted(want)))}), contracts and snaps.csv ({n} rows)")
+
+
+SNAPS_COLUMNS = ["game_id", "season", "game_type", "week", "team", "opponent", "player", "pfr_player_id", "position",
+                 "offense_snaps", "offense_pct"]
+
+
+def update_snaps(ds: Dataset, seasons) -> int:
+    """Rewrite snaps.csv's rows (players with an offensive snap; the player layer's who-was-active) for `seasons` from
+    the downloaded snap counts, keeping the other seasons. Returns its row count."""
+    d = nflverse_dir(ds)
+    path = d / "snaps.csv"
+    new = [pd.read_parquet(f, columns=SNAPS_COLUMNS) for f in
+           (d / "snap_counts" / f"snap_counts_{s}.parquet" for s in sorted(seasons)) if f.exists()]
+    new = [x[x.offense_snaps.fillna(0) > 0] for x in new]
+    if not new:
+        return 0
+    new = pd.concat(new, ignore_index=True)
+    old = pd.read_csv(path, low_memory=False) if path.exists() else new.iloc[:0]
+    snaps = pd.concat([old[~old.season.isin(new.season.unique())], new], ignore_index=True)
+    snaps["offense_snaps"] = snaps.offense_snaps.astype(int)
+    snaps = snaps.sort_values("season", kind="stable")[SNAPS_COLUMNS]  # seasons in order, each in nflverse's order
+    _write(path, snaps.to_csv(index=False).encode())
+    return len(snaps)
 
 
 def fetch_schedules(ds: Dataset) -> int:

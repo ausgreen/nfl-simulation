@@ -73,7 +73,8 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   Kalshi's Players filter, with Kalshi's receiving-yards, receptions and rushing-yards markets). `live.missing_yards`:
   receivers and backs listed out lower (raise) the QB's expected yards before the game is anchored. `live.missing_db_points`:
   a team's usual starting DBs listed out (weighted by pay, % of the cap) raise the opponent's implied points; needs
-  nflverse's snap counts and contracts (`nflverse.fetch_defense`, gitignored under `data/nflverse/`).
+  nflverse's snap counts and contracts (`nflverse.fetch_defense`, gitignored under `data/nflverse/`). `fetch_defense` also
+  rewrites the latest seasons' rows of `data/nflverse/snaps.csv` (who was active, for the player layer) from the snap counts.
 - `hosted/` — the web version (docs/hosting-plan.md). `worker.py`: `Worker.tick()` reads the scoreboard once
   (every 2 s while a game is in progress, `live_every`; sooner when `wake` is set, which a jump in a game's Kalshi
   market does), fetches the changed games' summaries in parallel, and re-simulates a game when `espn.signature`
