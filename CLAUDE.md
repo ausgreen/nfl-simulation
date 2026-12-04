@@ -70,11 +70,11 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   speed is unmeasured (`nflsim feed race`). Requests go through `espn.source`, so recordings capture them.
 - `players/` — the player layer (docs/player-model.md): `tables.py` (shares, situations, profiles), `slate.py` (the
   engine's `players=`), `live.py` (the live set-up and each player's chances; the game page's Players tab and Model vs
-  Kalshi's Players filter, with Kalshi's receiving-yards, receptions and rushing-yards markets). `live.missing_yards`:
+  Kalshi's Players filter, with Kalshi's receiving-yards, receptions and rushing-yards markets). A team's players: active in its latest game (and any of its last 3); anyone else once he's in the box score. `live.missing_yards`:
   receivers and backs listed out lower (raise) the QB's expected yards before the game is anchored. `live.missing_db_points`:
   a team's usual starting DBs listed out (weighted by pay, % of the cap) raise the opponent's implied points; needs
   nflverse's snap counts and contracts (`nflverse.fetch_defense`, gitignored under `data/nflverse/`). `fetch_defense` also
-  rewrites the latest seasons' rows of `data/nflverse/snaps.csv` (who was active, for the player layer) from the snap counts.
+  rewrites the latest seasons' rows of `data/nflverse/snaps.csv` (who was active, for the player layer) from the snap counts. `nflverse.fetch_injuries` refreshes `injuries.csv` (weekly injury reports; the experiments use it, the live app reads ESPN's game-day list).
 - `hosted/` — the web version (docs/hosting-plan.md). `worker.py`: `Worker.tick()` reads the scoreboard once
   (every 2 s while a game is in progress, `live_every`; sooner when `wake` is set, which a jump in a game's Kalshi
   market does), fetches the changed games' summaries in parallel, and re-simulates a game when `espn.signature`

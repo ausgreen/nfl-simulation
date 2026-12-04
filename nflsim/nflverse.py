@@ -20,6 +20,10 @@ SCHEDULE_URL = "https://github.com/nflverse/nfldata/raw/refs/heads/master/data/g
 # for the missing-DB adjustment (players.live.missing_db_points): snap counts with the defense columns, and contracts
 SNAPS_URL = "https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_{season}.parquet"
 CONTRACTS_URL = "https://github.com/nflverse/nflverse-data/releases/download/contracts/historical_contracts.parquet"
+# weekly injury reports (the player-signal experiments; the live app reads ESPN's game-day list instead)
+INJURIES_URL = "https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_{season}.parquet"
+INJURIES_COLUMNS = ["season", "game_type", "week", "team", "gsis_id", "position", "full_name", "report_status",
+                    "practice_status", "report_primary_injury"]
 FIRST_SEASON = 2010
 
 PASSING_COLUMNS = ["season", "week", "season_type", "game_id", "player_id", "player_display_name", "position",
@@ -66,6 +70,10 @@ def fetch(ds: Dataset, seasons=None, log=print) -> None:
         fetch_defense(ds, seasons, log)
     except Exception as e:  # the adjustment is skipped without them; the rest doesn't need them
         log(f"snap counts / contracts not refreshed: {e}")
+    try:
+        fetch_injuries(ds, seasons, log)
+    except Exception as e:
+        log(f"injuries not refreshed: {e}")
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -92,6 +100,27 @@ def fetch_defense(ds: Dataset, seasons, log=print) -> None:
     _write(d / "quality" / "historical_contracts.parquet", _download(CONTRACTS_URL))
     n = update_snaps(ds, want)
     log(f"wrote snap counts ({', '.join(map(str, sorted(want)))}), contracts and snaps.csv ({n} rows)")
+
+
+def fetch_injuries(ds: Dataset, seasons, log=print) -> None:
+    """Rewrite injuries.csv's rows for `seasons` (each one nflverse has) from nflverse's weekly injury reports,
+    keeping the other seasons."""
+    path = nflverse_dir(ds) / "injuries.csv"
+    new = []
+    for season in sorted(seasons):
+        try:
+            new.append(pd.read_parquet(io.BytesIO(_download(INJURIES_URL.format(season=season))))[INJURIES_COLUMNS])
+        except urllib.error.HTTPError as e:  # a season not started yet
+            log(f"injuries {season}: {e}")
+    if not new:
+        return
+    new = pd.concat(new, ignore_index=True)
+    old = pd.read_csv(path, low_memory=False) if path.exists() else new.iloc[:0]
+    inj = pd.concat([old[~old.season.isin(new.season.unique())], new], ignore_index=True)
+    inj["week"] = inj.week.astype(int)
+    inj = inj.sort_values("season", kind="stable")[INJURIES_COLUMNS]  # seasons in order, each in nflverse's order
+    _write(path, inj.to_csv(index=False).encode())
+    log(f"wrote injuries.csv ({len(inj)} rows; {', '.join(map(str, sorted(new.season.unique())))} refreshed)")
 
 
 SNAPS_COLUMNS = ["game_id", "season", "game_type", "week", "team", "opponent", "player", "pfr_player_id", "position",
