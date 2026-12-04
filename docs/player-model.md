@@ -302,7 +302,9 @@ the cleaner definition); the rest of the gap is unexplained.
 - `players/live.py`: `player_setup(ds, season)` fits what the backtest fits, plus each player's shares and profile
   after his latest game (a "next game" row through `tables.pregame`); ~2 s, cached in
   `data/live/player_setup_<season>.pkl` (keyed by its code and the pbp / snaps / players files).
-  `game_players(ps, team, box, out, qb)`: the players active in any of the team's last 3 games, less those ESPN's
+  `game_players(ps, team, box, out, qb)`: the players active in any of the team's last 3 games and in its latest one
+  (since 2026-12-03: a WR/TE/RB who missed it plays the next game only 29-38% of the time, 2017-26, and ESPN's out list
+  leaves out injured reserve; Puka Nacua, on IR after week 9, kept 6 targets a game until then), less those ESPN's
   injury report lists as out, plus anyone in ESPN's box score (no history: his position's average share), with his
   numbers so far; `chances(slate, ...)`: mean, 10th / 50th / 90th percentile, P(>= line) on a 5-yard / 1-catch grid.
 - `espn.add_summary` adds `skill` (receiving and rushing so far) and `inactive` (out); `espn.box` includes them, so a

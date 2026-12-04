@@ -97,3 +97,11 @@ def test_missing_db_points_for_listed_out_starting_dbs():
     assert PL.missing_db_points(ps, "TB", None) == (0.0, [])
     ps.dbs = None
     assert PL.missing_db_points(ps, "TB", ["Jamel Dean"]) == (0.0, [])
+
+
+def test_game_players_leaves_out_who_missed_the_latest_game_until_he_shows_up():
+    ps = _setup()
+    ps.shares["latest"] = [False, True, False, True, True]  # Chris Godwin missed TB's latest game
+    assert "Chris Godwin" not in set(PL.game_players(ps, "TB", qb="Baker Mayfield").name)
+    d = PL.game_players(ps, "TB", box=[("Chris Godwin", "e1", {"targets": 1})], qb="Baker Mayfield").set_index("name")
+    assert d.loc["Chris Godwin", "p_target"] == 0.2 and d.loc["Chris Godwin", "now_targets"] == 1  # back: his own share

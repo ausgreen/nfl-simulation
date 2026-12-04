@@ -8,8 +8,8 @@
 after his latest game (a "next game" row, his earlier games decayed as for any other game), the position-situation
 multipliers and the throwaway rates, from the 5 seasons before plus this one so far.
 
-A team's players for a game: those active for it in any of its last RECENT games, less the ones ESPN's injury report
-lists as out; once the game is under way, also anyone in ESPN's box score (a player with no history gets his
+A team's players for a game: those active for it in any of its last RECENT games and in its latest one, less the ones
+ESPN's injury report lists as out; once the game is under way, also anyone in ESPN's box score (a player with no history gets his
 position's average share), with what he has so far (`now_` columns).
 """
 
@@ -107,6 +107,16 @@ def player_setup(ds: Dataset, season: int, cache: bool = True, log=print) -> Pla
     recent = tg.sort_values("week").groupby("team").tail(RECENT)
     act = f.merge(recent[["game_id", "team"]], on=["game_id", "team"])
     out["recent"] = [(p, t) in set(zip(act.player_id, act.team)) for p, t in zip(out.player_id, out.team)]
+    # latest: active in his team's latest game too. In season, a player who missed it plays the next only ~1 time in 3
+    # (WR/TE/RB with 50%+ of the snaps in one of the last 3 games, 2017-26: 29-38%, vs 89-93% for the ones who played
+    # it); ESPN's out list doesn't name players on injured reserve. Before week 1, last season's games all count.
+    if (tg.season == season).any():
+        lt = recent.groupby("team").tail(1)
+        la = f.merge(lt[["game_id", "team"]], on=["game_id", "team"])
+        lat = set(zip(la.player_id, la.team))
+        out["latest"] = [(p, t) in lat for p, t in zip(out.player_id, out.team)]
+    else:
+        out["latest"] = out.recent
     # his share of the team's targets and carries over those games (missing_share)
     tot = act.drop_duplicates(["game_id", "team"]).groupby("team")[["team_targets", "team_carries"]].sum()
     mine = act.groupby(["player_id", "team"])[["targets", "carries"]].sum().reset_index()
@@ -118,7 +128,7 @@ def player_setup(ds: Dataset, season: int, cache: bool = True, log=print) -> Pla
     names = names.drop_duplicates("gsis_id").set_index("gsis_id").display_name
     out["name"] = out.player_id.map(names).fillna(out.player_id)
     out["key"] = out.name.map(name_key)
-    keep = ["player_id", "name", "key", "team", "pos", "recent", "recent_t", "recent_c", "p_target", "p_carry"] + \
+    keep = ["player_id", "name", "key", "team", "pos", "recent", "latest", "recent_t", "recent_c", "p_target", "p_carry"] + \
         [f"prof{i}" for i in range(len(PT.OUTCOMES))]
     try:
         dbs = db_starters(ds, season)
@@ -164,6 +174,8 @@ def game_players(ps: PlayerSetup, team: str, box: list | None = None, out: set |
     (name, espn id, {stat: value})); out: names listed as out (injury report); qb: the starting QB's name (his
     the kneels and scrambles)."""
     d = ps.shares[(ps.shares.team == team) & ps.shares.recent].copy()
+    if "latest" in d:  # a set-up from before `latest` keeps everyone recent
+        d = d[d.latest]
     d = d[(d.pos != "OTH") | (d.p_target + d.p_carry > 0.002)]
     outk = {name_key(n) for n in (out or ())}
     d = d[~d.key.isin(outk)]
