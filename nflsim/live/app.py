@@ -313,7 +313,8 @@ class LiveModel:
             with self.lock:
                 ps = self.player_setup(s["season"])
             skill, out = s.get("skill") or {}, s.get("inactive") or {}
-            roster = [PL.game_players(ps, t, box=skill.get(t), out=out.get(t), qb=q)
+            back = PL.returning(self.ds, s["season"], s["week"]) if s.get("week") else {}
+            roster = [PL.game_players(ps, t, box=skill.get(t), out=out.get(t), qb=q, back=back.get(t))
                       for t, q in ((s["home"], qbs[0]), (s["away"], qbs[1]))]
             if not len(roster[0]) or not len(roster[1]):
                 return None, None
@@ -597,14 +598,14 @@ def summary(out: dict | None, game: dict) -> dict:
     return card
 
 
-CARD_LINES = {"rec_yds": (10, 15, 20, 25, 30) + tuple(range(40, 160, 10)), "receptions": tuple(range(1, 13)),
-              "rush_yds": (10, 15, 20, 25, 30) + tuple(range(40, 160, 10))}  # Kalshi's player lines (2026-12)
+CARD_STATS = ("rec_yds", "receptions", "rush_yds")  # Kalshi's player markets
 
 
 def card_players(out: dict) -> tuple[list, dict]:
     """compute_state's players, trimmed for the summary card (the Model vs Kalshi page and the history log): the
-    players with a target or a carry on average or some numbers already, their numbers so far and P(>= line) at
-    CARD_LINES only."""
+    players with a target or a carry on average or some numbers already, their numbers so far and P(>= line) on the
+    game page's grid (Kalshi lists lines anywhere on it, and adds higher ones as a player piles up numbers), the
+    trailing zeros dropped but one (a line past the end of a list is a 0)."""
     grid = out["playerLines"]
     teams = []
     for t in out["players"]:
@@ -613,11 +614,16 @@ def card_players(out: dict) -> tuple[list, dict]:
             st = p["stats"]
             if st["targets"]["mean"] < 1 and st["carries"]["mean"] < 1 and not any(p["now"].values()):
                 continue
-            ch = {c: [a[grid[c].index(L)] for L in CARD_LINES[c]] for c, a in p["p"].items()}
+            ch = {}
+            for c, a in p["p"].items():
+                a = list(a)
+                while len(a) > 1 and a[-1] == 0 and a[-2] == 0:
+                    a.pop()
+                ch[c] = a
             rows.append({"id": p["id"], "name": p["name"], "pos": p["pos"],
-                         "now": {c: p["now"][c] for c in CARD_LINES}, "p": ch})
+                         "now": {c: p["now"][c] for c in CARD_STATS}, "p": ch})
         teams.append({"team": t["team"], "players": rows})
-    return teams, {c: list(v) for c, v in CARD_LINES.items()}
+    return teams, {c: list(grid[c]) for c in CARD_STATS if c in grid}
 
 
 def _write_parquet(df: pd.DataFrame, path: Path) -> None:

@@ -8,8 +8,8 @@
 after his latest game (a "next game" row, his earlier games decayed as for any other game), the position-situation
 multipliers and the throwaway rates, from the 5 seasons before plus this one so far.
 
-A team's players for a game: those active for it in any of its last RECENT games and in its latest one, less the ones
-ESPN's injury report lists as out; once the game is under way, also anyone in ESPN's box score (a player with no history gets his
+A team's players for a game: those active for it in any of its last RECENT games and in its latest one (or on the
+week's injury report as expected back: `returning`), less the ones ESPN's injury report lists as out; once the game is under way, also anyone in ESPN's box score (a player with no history gets his
 position's average share), with what he has so far (`now_` columns).
 """
 
@@ -168,14 +168,41 @@ def missing_yards(ps: PlayerSetup, team: str, out) -> tuple[float, list]:
     return MISS_TARGET_YDS * t + MISS_CARRY_YDS * c, names
 
 
+# A player who missed his team's latest game and is on this week's injury report with no game status or Questionable
+# plays the next 90% / 67% of the time (WR/TE/RB, 2017-25; not listed at all, as on injured reserve: 22%).
+BACK_STATUS = {"", "Questionable"}
+_reports: dict = {}
+
+
+def returning(ds: Dataset, season: int, week: int) -> dict[str, set]:
+    """{team: name keys} on the week's injury report (data/nflverse/injuries.csv) with no game status or Questionable:
+    the ones expected back (game_players' `back`). Re-read when the file changes."""
+    path = nflverse_dir(ds) / "injuries.csv"
+    try:
+        mt = path.stat().st_mtime
+    except OSError:
+        return {}
+    if _reports.get("key") != (str(path), mt):
+        inj = pd.read_csv(path, low_memory=False, usecols=["season", "game_type", "week", "team", "full_name", "report_status"])
+        inj = inj[inj.game_type == "REG"]
+        _reports.update(key=(str(path), mt), inj=inj)
+    inj = _reports["inj"]
+    d = inj[(inj.season == season) & (inj.week == week) & inj.report_status.fillna("").isin(BACK_STATUS)]
+    out: dict[str, set] = {}
+    for t, n in zip(d.team.replace(FRANCHISE), d.full_name.astype(str)):
+        out.setdefault(t, set()).add(name_key(n))
+    return out
+
+
 def game_players(ps: PlayerSetup, team: str, box: list | None = None, out: set | None = None,
-                 qb: str | None = None) -> pd.DataFrame:
+                 qb: str | None = None, back: set | None = None) -> pd.DataFrame:
     """One team's players for Slate.build. box: ESPN's box score rows for the team (espn.add_summary's `skill`:
-    (name, espn id, {stat: value})); out: names listed as out (injury report); qb: the starting QB's name (his
+    (name, espn id, {stat: value})); out: names listed as out (injury report); back: name keys expected back
+    (`returning`: kept even if they missed the team's latest game); qb: the starting QB's name (his
     the kneels and scrambles)."""
     d = ps.shares[(ps.shares.team == team) & ps.shares.recent].copy()
     if "latest" in d:  # a set-up from before `latest` keeps everyone recent
-        d = d[d.latest]
+        d = d[d.latest | d.key.isin(back or ())]
     d = d[(d.pos != "OTH") | (d.p_target + d.p_carry > 0.002)]
     outk = {name_key(n) for n in (out or ())}
     d = d[~d.key.isin(outk)]

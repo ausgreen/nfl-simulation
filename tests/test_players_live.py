@@ -54,15 +54,16 @@ def test_skill_players_from_an_espn_summary():
     assert out == {"TB": ["Hurt Guy"]}
 
 
-def test_card_players_keeps_the_kalshi_lines_only():
+def test_card_players_keeps_the_whole_grid_less_trailing_zeros():
     grid = {c: list(v) for c, v in PL.SHOWN.items()}
     p = {"id": "1", "name": "A", "pos": "WR", "now": {s: 0.0 for s in ("targets", "receptions", "rec_yds", "rec_td",
                                                                            "carries", "rush_yds", "rush_td")},
          "stats": {s: {"mean": 2.0} for s in ("targets", "receptions", "rec_yds", "carries", "rush_yds")},
-         "p": {"rec_yds": [1 - L / 200 for L in grid["rec_yds"]], "receptions": [1 - L / 15 for L in grid["receptions"]]}}
+         "p": {"rec_yds": [max(0.0, 1 - L / 100) for L in grid["rec_yds"]], "receptions": [1 - L / 16 for L in grid["receptions"]]}}
     teams, lines = card_players({"players": [{"team": "TB", "players": [p]}], "playerLines": grid})
     q = teams[0]["players"][0]
-    assert len(q["p"]["rec_yds"]) == len(lines["rec_yds"]) and q["p"]["rec_yds"][lines["rec_yds"].index(50)] == 0.75
+    assert lines["receptions"] == grid["receptions"] and q["p"]["receptions"][lines["receptions"].index(15)] == 1 / 16  # 13+ etc.
+    assert q["p"]["rec_yds"][lines["rec_yds"].index(50)] == 0.5 and q["p"]["rec_yds"][-1] == 0 and len(q["p"]["rec_yds"]) == 20
     assert "rush_yds" not in q["p"] and set(q["now"]) == {"rec_yds", "receptions", "rush_yds"}
 
 
@@ -107,3 +108,18 @@ def test_game_players_leaves_out_who_missed_the_latest_game_until_he_shows_up():
     assert "Chris Godwin" not in set(PL.game_players(ps, "TB", qb="Baker Mayfield").name)
     d = PL.game_players(ps, "TB", box=[("Chris Godwin", "e1", {"targets": 1})], qb="Baker Mayfield").set_index("name")
     assert d.loc["Chris Godwin", "p_target"] == 0.2 and d.loc["Chris Godwin", "now_targets"] == 1  # back: his own share
+
+
+def test_a_player_who_missed_the_latest_game_is_back_when_the_weeks_report_expects_him(tmp_path):
+    (tmp_path / "nflverse").mkdir()
+    pd.DataFrame([dict(season=2026, game_type="REG", week=13, team="TB", full_name="Chris Godwin Jr.", report_status=None),
+                  dict(season=2026, game_type="REG", week=13, team="TB", full_name="Bucky Irving", report_status="Out"),
+                  dict(season=2026, game_type="REG", week=12, team="TB", full_name="Old Guy", report_status="Questionable")]
+                 ).to_csv(tmp_path / "nflverse" / "injuries.csv", index=False)
+    from nflsim.data import load
+    back = PL.returning(load(tmp_path), 2026, 13)
+    assert back == {"TB": {"chris godwin"}}
+    ps = _setup()
+    ps.shares["latest"] = [False, True, False, True, True]
+    assert "Chris Godwin Jr." in set(PL.game_players(ps, "TB", back=back["TB"]).name)
+    assert "Chris Godwin Jr." not in set(PL.game_players(ps, "TB").name)
