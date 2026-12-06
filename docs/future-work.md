@@ -251,3 +251,50 @@ Raw contract APY (% of cap) as a player-quality measure (`experiments/player_sig
 a player is with when and how he signed: rookie deals are set by draft slot, veterans on minimum deals, old big
 contracts for declining players. Fit a curve by seniority (contract type, years since signing, age) and against
 stats (coverage, pressures, snaps) and use pay relative to it. See docs/player-model.md, "Missing good defensive backs".
+
+## Kneels: right count, flat −1 yard (checked 2026-12-03)
+
+QB rushing-yards lines count kneels (official rushing yards; sacks don't count). The engine scores every kneel as −1 yard
+(`engine.py`, `gain[ik] = -1`) and gives it to the starting QB. Checked against 2025's 272 regular-season games, pregame
+sims (`data/live/analysis/kneels/check.py`):
+
+- **Second-half kneels per team-game are right:** 0.59 simulated vs 0.64 real. Team-games with 0/1/2/3 kneels:
+  369/75/56/44 simulated vs 361/73/57/52 real.
+- **First-half kneels are too many:** 0.26 simulated vs 0.16 real.
+- **Yards per kneel:** real ones (2021-25, 2,088) are −1 86% of the time, 0 5%, −2 7%, −3 or worse 2%; mean −1.08. A team's
+  second-half kneels total −4 or worse 10% of the time for real, ~never in the sim.
+
+Small for any line above ~5 yards: a QB near a low line loses at most a yard or two more than the sim allows. If it
+matters, draw kneel yards from the real distribution instead of −1.
+
+## Game totals in the 1st quarter: calibrated (checked 2026-12-03)
+
+Paper rule 3 (NO on game totals in Q1 when Kalshi's NO is 3¢+ above the model) won 13 of 17 games, Nov 22-30, +25% on
+$50.55. That pointed to model totals too high early in games. They aren't: over the 86 games in the hosted worker's
+history (Oct 25-Dec 3; `data/live/analysis/totals/grade.py`), the model's Q1 mean final total is 1.0 point *below* the
+final (90% CI −3.2..+1.2) and its PIT is 0.52 (0.47..0.57); Q2-Q4 the same. In rule 3's 17 games the model was ~1 point
+high and the games finished 1.6 under the line; in the other 69 it was 1.5 low. So rule 3 isn't a model bias to fix:
+Kalshi was ahead of the model in those games, or it's luck (at ~62¢ a bet, 13+ wins of 17 is a 1-in-8 chance).
+
+**Against Kalshi, the model loses** (`data/live/analysis/totals/vs_kalshi.py`; quotes from the history's kalshi records
+via `filter_prices.py`, run on the server): every game-total line with a tight quote (spread <= 10¢, mid 5-95¢) at
+every model state, 86 games, scored against the final, averaged per game. Brier, model vs Kalshi: Q1 .1777 vs .1728
+(Kalshi better in 98% of game resamples), Q2 .1781 vs .1725 (98%), Q3 .1719 vs .1686 (86%), Q4 .1759 vs .1684 (100%).
+Where they differ by 3¢+ in Q1: when Kalshi's over is below the model's (rule 3's spot), the over hit 18% (model 42%,
+Kalshi 37%); when above, 62% (model 53%, Kalshi 59%). A Q1 blend of the two (logit weights, games resampled) gives the
+model −0.75 (−1.57..+0.23) and Kalshi 1.76 (0.87..2.56): the model adds nothing to Kalshi's total, and Kalshi's own
+prices look a little timid. Rule 3 is "Kalshi knows better" in disguise; the model's totals after kickoff are what to
+improve (how it updates on what happened, not its level: the level is right).
+
+## Todo: scrambles as the QB's own trait
+
+A QB's rushing yards are mostly scrambles, and the engine draws them from team ratings (`teams.METRICS["scr"]`: the
+offense's and the opposing defense's scrambles per dropback, 400 pseudo-dropbacks of shrinkage) at league-average gains.
+The QB himself doesn't enter. 2026-12-06, GB @ NO: GB's offense −0.26 and NO's defense +0.27 cancelled, so Jordan Love
+scrambled at the league's 4.9% of dropbacks; the model had 10+ rushing yards at 60% and 20+ at 33% (Kalshi 25¢ / 10¢).
+Love in 2026: 3 scrambles in 426 dropbacks (0.7%), 2.7 rushing yards a game, 10+ in 2 of 11 games, 20+ in none (2025:
+5.0%, 13.3 a game).
+
+Do: the starting QB's own scrambles per dropback over recent seasons, shrunk to the league, in place of (or ahead of) the
+offense's rating; keep a smaller defense effect; maybe his own yards per scramble. Backtest (season backtest, QB
+rushing-yards lines, and passing yards: scrambles take dropbacks from throws) before turning it on.
