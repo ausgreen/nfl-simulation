@@ -76,6 +76,7 @@ details.play[hidden] { display: none; }
 .mkt-tabs .side button:last-child { border-radius: 0 999px 999px 0; border-left: 0; }
 .mkt-tabs .side button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .qbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.qbs .qb { border: 0; border-radius: 0; background: none; padding: 0; }  /* inside the Players panel */
 .qb h3 { margin: 0; font-size: 16px; }
 .qb .sub { color: var(--ink-2); margin: 2px 0 8px; }
 .qb .theta { font-size: 13px; margin: -4px 0 8px; }
@@ -107,13 +108,13 @@ details.play[hidden] { display: none; }
   <section class="panel" id="head" aria-live="polite"><span class="muted">Pick a game.</span></section>
 
   <section class="markets" id="markets" hidden>
-    <div class="mkt-tabs" id="mkt" role="tablist" aria-label="Markets"><button type="button" role="tab" data-set="yards">QB passing yards</button><button type="button" role="tab" data-set="scores">Score</button><button type="button" role="tab" data-set="players">Players</button>
+    <div class="mkt-tabs" id="mkt" role="tablist" aria-label="Markets"><button type="button" role="tab" data-set="players">Players</button><button type="button" role="tab" data-set="scores">Score</button>
       <span class="side" id="side" role="group" aria-label="Chances and prices for the yes or the no side"><button type="button" data-side="yes" title="Chance the line is reached; Kalshi's yes price">Yes</button><button type="button" data-side="no" title="Chance it isn't; Kalshi's no price (1 − the yes bid)">No</button></span></div>
-    <div class="qbs" id="qbs" role="tabpanel"></div>
     <section class="panel" id="players" role="tabpanel" hidden>
       <div class="parts" id="pstat" role="group" aria-label="Stat"></div>
+      <div class="qbs" id="qbs"></div>
       <div class="pteams" id="pteams"></div>
-      <div class="muted" style="font-size:12px;margin-top:8px">Each player's chance of reaching Kalshi's lines, from the same simulated
+      <div class="muted" id="pnote" style="font-size:12px;margin-top:8px">Each player's chance of reaching Kalshi's lines, from the same simulated
         games as the rest of the page (his share of his team's targets and carries in recent games; players listed out are left out).
         Price: what buying the side shown costs on Kalshi, before fees. Highlighted: the model's chance is 10+ points above it.</div>
     </section>
@@ -293,7 +294,7 @@ details.play[hidden] { display: none; }
     $("play").hidden = post || pre;  // nothing left to play; before kickoff nobody knows who receives
     $("markets").hidden = false;
     $("mkt").hidden = post;  // over: the recap, not markets
-    if (post) { $("qbs").hidden = false; $("lines").hidden = true; $("players").hidden = true; } else showSet();
+    if (post) { $("lines").hidden = true; $("players").hidden = false; } else showSet();  // over: the players' recap
     renderPlayers(d);
     const team = (t, sc) => `<span${!pre && !post && d.ball && d.ball.team === t ? ` class="has" title="${esc(t)} has the ball"` : ""}><span class="abbr">${esc(t)}</span>${pre ? "" : `<span>${sc}</span>`}</span>`;
     const holder = (b) => b ? `${b.team} ${b.kick ? "receives" : "ball"}` : "";
@@ -415,9 +416,10 @@ details.play[hidden] { display: none; }
     return `${label}: <span class="num">${esc(d.away)} ${a} – ${esc(d.home)} ${h}</span> · total <span class="num">${h + a}</span> · ${lead}`;
   }
 
-  // which set of markets is shown: QB passing yards or score (more can be added as tabs and panels)
-  const SETS = { yards: "qbs", scores: "lines", players: "players" };
-  let mset = SETS[store.get("live:markets")] ? store.get("live:markets") : "yards";
+  // which set of markets is shown: players (passing yards among them) or score (more can be added as tabs and panels)
+  const SETS = { players: "players", scores: "lines" };
+  if (store.get("live:markets") === "yards") { store.set("live:markets", "players"); store.set("live:pstat", "pass_yds"); }  // the old QB tab
+  let mset = SETS[store.get("live:markets")] ? store.get("live:markets") : "players";
   function showSet() {
     document.querySelectorAll("#mkt button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.set === mset)));
     for (const [k, id] of Object.entries(SETS)) $(id).hidden = k !== mset;
@@ -464,18 +466,23 @@ details.play[hidden] { display: none; }
       return `<tr class="group"><th colspan="4">${title}${toggle}</th></tr>${(open ? all : close).map(row).join("")}`;
     }).join("");
   }
-  // players: each one's chance of reaching Kalshi's lines for a stat (d.players, d.playerLines), beside Kalshi's prices
-  const PSTATS = { rec_yds: "Receiving yards", receptions: "Receptions", rush_yds: "Rushing yards" };
-  let pstat = PSTATS[store.get("live:pstat")] ? store.get("live:pstat") : "rec_yds";
+  // players: each one's chance of reaching Kalshi's lines for a stat (d.players, d.playerLines), beside Kalshi's prices;
+  // passing yards are the QB panels (#qbs, drawn by draw)
+  const PSTATS = { pass_yds: "Passing yards", rec_yds: "Receiving yards", receptions: "Receptions", rush_yds: "Rushing yards" };
+  let pstat = PSTATS[store.get("live:pstat")] ? store.get("live:pstat") : "pass_yds";
   const { fullKey, gridChance } = nfl;
   const unit = (v) => pstat === "receptions" ? `${Math.round(v)}` : `${Math.round(v)}`;
   function renderPlayers(d) {
+    $("pstat").innerHTML = Object.entries(PSTATS).map(([k, t]) => `<button type="button" data-pstat="${k}" aria-pressed="${k === pstat}">${t}</button>`).join("");
+    const passing = pstat === "pass_yds";
+    $("qbs").hidden = !passing;
+    $("pteams").hidden = passing;
+    $("pnote").hidden = passing;
+    if (passing) return;
     if (!d.players) {
-      $("pstat").innerHTML = "";
       $("pteams").innerHTML = `<div class="muted">No player projections for this game yet.</div>`;
       return;
     }
-    $("pstat").innerHTML = Object.entries(PSTATS).map(([k, t]) => `<button type="button" data-pstat="${k}" aria-pressed="${k === pstat}">${t}</button>`).join("");
     const grid = d.playerLines[pstat], pre = d.status === "pre";
     const mk = ((((prices || {})[d.event] || {}).players) || []).filter((m) => m.stat === pstat);
     const chance = (p, L) => gridChance(grid, p.p[pstat], L);
