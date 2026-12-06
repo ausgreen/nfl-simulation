@@ -66,11 +66,13 @@ def test_card_players_keeps_the_kalshi_lines_only():
     assert "rush_yds" not in q["p"] and set(q["now"]) == {"rec_yds", "receptions", "rush_yds"}
 
 
-def test_with_players_adds_each_games_player_markets():
+def test_with_players_adds_each_games_player_markets(monkeypatch):
+    monkeypatch.setitem(kalshi._slugs, "KXNFLRECYDS", "pro-football-receiving-yards")
+    monkeypatch.setitem(kalshi._slugs, "KXNFLREC", "pro-football-player-receptions")
     q = kalshi.with_players({"e1": {"scores": []}}, {"e1": {"KXNFLRECYDS-X-Y-50": {"stat": "rec_yds", "line": 50}},
                                                       "e2": {"KXNFLREC-X-Z-3": {"stat": "receptions", "line": 3}}})
     assert q["e1"]["scores"] == [] and q["e1"]["players"][0]["ticker"] == "KXNFLRECYDS-X-Y-50"
-    assert q["e1"]["players"][0]["url"] == "https://kalshi.com/markets/kxnflrecyds"
+    assert q["e1"]["players"][0]["url"] == "https://kalshi.com/markets/kxnflrecyds/pro-football-receiving-yards/kxnflrecyds-x"
     assert q["e2"]["players"][0]["line"] == 3
 
 
