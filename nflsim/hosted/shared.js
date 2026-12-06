@@ -18,13 +18,15 @@ const nfl = (() => {
   // a player's whole name, for matching Kalshi's to ESPN's ("Chris Godwin Jr." = "Chris Godwin")
   const fullKey = (n) => String(n || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[.'’]/g, "")
     .replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").replace(/[^a-z ]/g, " ").trim().split(/\s+/).join(" ");
-  // P(>= line) from chances published on a grid of lines (between grid points: linear)
+  // P(>= line) from chances published on a grid of lines (between grid points: linear). A list shorter than the grid
+  // had its trailing zeros dropped: past its end, its last value (0)
   const gridChance = (grid, a, L) => {
-    if (!a || !grid) return null;
+    if (!a || !grid || !a.length) return null;
+    const at = (i) => a[Math.min(i, a.length - 1)];
     const j = grid.findIndex((x) => x >= L);
-    if (j < 0) return a[a.length - 1];
-    if (grid[j] === L || j === 0) return a[j];
-    return a[j - 1] + (a[j] - a[j - 1]) * (L - grid[j - 1]) / (grid[j] - grid[j - 1]);
+    if (j < 0) return at(grid.length - 1);
+    if (grid[j] === L || j === 0) return at(j);
+    return at(j - 1) + (at(j) - at(j - 1)) * (L - grid[j - 1]) / (grid[j] - grid[j - 1]);
   };
   const nameKey = (n) => String(n || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z ]/g, " ").trim().split(/\s+/).pop();

@@ -298,3 +298,25 @@ Love in 2026: 3 scrambles in 426 dropbacks (0.7%), 2.7 rushing yards a game, 10+
 Do: the starting QB's own scrambles per dropback over recent seasons, shrunk to the league, in place of (or ahead of) the
 offense's rating; keep a smaller defense effect; maybe his own yards per scramble. Backtest (season backtest, QB
 rushing-yards lines, and passing yards: scrambles take dropbacks from throws) before turning it on.
+
+## Todo: Questionable players: who plays, how much, and the Kalshi angle
+
+First numbers (2026-12-06; WR/TE/RB with 50%+ of the snaps in one of the team's last 3 games, 2017-25, 1,608 listed
+Questionable): 74% played. By the week's last practice: full 93%, limited 77%, did not practice 47%; played the team's
+latest game 75%, missed it 67%. When they play, their snap share is about their usual (median 96% of it; 15% play under
+60% of it; did-not-practice 86% on average). Missed the latest game and on the report with no game status: 90% play;
+not on the report at all (injured reserve): 22% (`players.live.returning`, 2026-12-06).
+
+Questions:
+- **Chance he plays**, from what's known before the game: practice line through the week (Wed/Thu/Fri), injury type,
+  games missed, position, the team's other options, the inactive list ~90 min before kickoff (ESPN's summary has it).
+- **How much he plays**: snaps and target / carry share when he's active, vs his usual; early exits (aggravations).
+- **The model today**: a Questionable player counts at full share (or, after missing the latest game, only if
+  `returning` names him). Better: weight his share by the chance he plays and the share he keeps, and move the rest to
+  the backups, the same way for every player (no special rule for one status).
+- **Kalshi**: a player market settles at "the fair market price before game start" if he's active but never in a live
+  play; the rules don't say what happens if he's inactive (check: settled at the pregame price, voided, or No). If the
+  pregame price is what you get back, buying a Questionable player's YES before the inactive list costs little when he
+  sits, and the backups' markets are where a late scratch moves prices (their share jumps). Measure with the props
+  history: how Questionable players' and their backups' prices move from Friday to the inactive list to kickoff, and
+  whether the model's split (above) beats Kalshi's.
