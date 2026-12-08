@@ -58,7 +58,7 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   adds passers; `signature()` says when a game's state changed), `feed.py` (where ESPN responses come from:
   `Live`, `Recorder`, or `Replay` of a recording on a virtual clock; switch with `espn.use(...)`), `app.py` (stdlib
   `ThreadingHTTPServer`; `LiveModel.compute_state(state, overrides)` returns the current state, 5 most likely
-  next-snap states, the current drive's most likely outcomes (`simulate(..., drive=True)`), QB yardage chances and what moves them
+  next-snap states, the current drive's most likely outcomes (`simulate(..., drive=True)`) with the score markets' chances after each (the full games grouped by `trace["drive"]`; the Score tab's "How this drive moves them"), QB yardage chances and what moves them
   (`theta`: dropbacks left and each line's chance after the next snap's result, from `simulate(..., trace=...)`), deterministically; `compute(event, overrides)` fetches then calls it;
   query-string overrides correct the feed's state; the page no longer has a form for them), `hosted/game.html` (the page; locally its state comes from `/state/<event>.json`, simulated again only when the
   play changes).
@@ -70,7 +70,7 @@ calibration) -> vectorized simulation from any game state -> CLI replay or live 
   speed is unmeasured (`nflsim feed race`). Requests go through `espn.source`, so recordings capture them.
 - `players/` — the player layer (docs/player-model.md): `tables.py` (shares, situations, profiles), `slate.py` (the
   engine's `players=`), `live.py` (the live set-up and each player's chances; the game page's Players tab and Model vs
-  Kalshi's Players filter, with Kalshi's receiving-yards, receptions and rushing-yards markets). A team's players: active in its latest game (and any of its last 3); anyone else once he's in the box score. `live.missing_yards`:
+  Kalshi's Players filter, with Kalshi's receiving-yards, receptions and rushing-yards markets). A team's players: active in its latest game (and any of its last 3); anyone else once he's in the box score. A player listed out leaves part of his share to an unshown stand-in at his position and part to his position's teammates (`live.stand_ins`). `live.missing_yards`:
   receivers and backs listed out lower (raise) the QB's expected yards before the game is anchored. `live.missing_db_points`:
   a team's usual starting DBs listed out (weighted by pay, % of the cap) raise the opponent's implied points; needs
   nflverse's snap counts and contracts (`nflverse.fetch_defense`, gitignored under `data/nflverse/`). `fetch_defense` also

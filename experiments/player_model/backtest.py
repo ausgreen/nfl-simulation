@@ -23,6 +23,10 @@ ap = argparse.ArgumentParser(); ap.add_argument("season", type=int, nargs="?", d
 ap.add_argument("--label", default="", help="written as bt_<SEASON><label>.parquet")
 ap.add_argument("--scrambles", action="store_true", help="sim.tables.SCRAMBLES on (refits the tables)")
 ap.add_argument("--anchor", action="store_true", help="anchor the games now instead of reading an_<SEASON>_cur")
+ap.add_argument("--lists", action="store_true", help="each team's players as the live app lists them before kickoff: "
+                "active in its previous game (or in its last 3 and on the week's report with no status or Questionable), "
+                "less the report's Out / Doubtful; not who actually played")
+ap.add_argument("--stand-in", action="store_true", help="with --lists: players.live.stand_ins for the listed-out")
 a = ap.parse_args()
 if a.scrambles:
     from nflsim.sim import tables as T_
@@ -48,7 +52,8 @@ else:
     an = pd.read_parquet(f"data/live/analysis/model_improve/an_{S}_cur.parquet")
 plays = PD.plays(ds, range(S - 6, S + 1))
 f = PT.frame(ds, range(S - 6, S + 1), plays)
-pre = PT.pregame(f, PT.priors(f[f.season < S]))
+pri = PT.priors(f[f.season < S])
+pre = PT.pregame(f, pri)
 mt, mc = PT.fit_situations(plays[plays.season.between(S - 5, S - 1)], pre[pre.season.between(S - 5, S - 1)])
 no_target = PT.fit_no_target(plays[plays.season.between(S - 5, S - 1)])
 act = PD.player_games(plays[plays.season == S]).set_index(["game_id", "player_id"])
@@ -65,6 +70,53 @@ def team_players(gid, team):
     return d.reset_index(drop=True)
 
 
+if a.lists:
+    from nflsim.nflverse import FRANCHISE
+    from nflsim.players import live as PL
+    inj = pd.read_csv("data/nflverse/injuries.csv", low_memory=False,
+                      usecols=["season", "game_type", "week", "team", "gsis_id", "report_status"])
+    inj = inj[(inj.game_type == "REG") & inj.season.between(S - 1, S)]
+    inj["team"] = inj.team.replace(FRANCHISE)
+    st = inj.report_status.fillna("")
+    outs = inj[st.isin(["Out", "Doubtful"])].groupby(["season", "week", "team"]).gsis_id.agg(set).to_dict()
+    backs = inj[st.isin(["", "Questionable"])].groupby(["season", "week", "team"]).gsis_id.agg(set).to_dict()
+    pp = pre[pre.season.between(S - 1, S)]
+    by_game = {k: g for k, g in pp.groupby(["game_id", "team"])}
+    order = pp[["game_id", "team", "season", "week"]].drop_duplicates().sort_values(["season", "week"])
+    prev = {}
+    for t, g in order.groupby("team"):
+        gl = list(g.game_id)
+        for i, gid in enumerate(gl):
+            prev[(gid, t)] = gl[max(0, i - 3):i]
+    short = {}  # (game, team) -> its listed-out players who'd have played
+
+
+def team_players_lists(gid, team):
+    p3 = prev.get((gid, team)) or []
+    if not p3:
+        return actual_players(gid, team)
+    s, w = int(gid[:4]), int(gid[5:7])
+    latest = by_game[(p3[-1], team)]
+    recent = pd.concat([by_game[(g, team)] for g in p3])
+    ids = set(latest.player_id) | (set(recent.player_id) & backs.get((s, w, team), set()))
+    now = by_game.get((gid, team), pre.iloc[:0]).set_index("player_id")
+    last = recent.drop_duplicates("player_id", keep="last").set_index("player_id")
+    d = pd.concat([now.loc[now.index.intersection(list(ids))], last.loc[list(ids - set(now.index))]]).reset_index()
+    d = d.assign(game_id=gid, team=team)
+    d = d[(d.pos != "OTH") | (d.p_target + d.p_carry > 0.002)]
+    out = outs.get((s, w, team), set())
+    gone = d[d.player_id.isin(out) & d.player_id.isin(set(latest.player_id))]
+    short[(gid, team)] = len(gone[gone.pos.isin(["WR", "TE", "RB"])]) > 0
+    d = d[~d.player_id.isin(out)]
+    if a.stand_in:
+        d = PL.stand_ins(d, gone, pri)
+    d["qb"] = d.player_id == starters.get((gid, team))
+    return d.reset_index(drop=True)
+
+
+actual_players = team_players
+if a.lists:
+    team_players = team_players_lists  # noqa: F811
 rows, qrows = [], []
 CH = 12  # games per simulate call
 for i in range(0, len(an), CH):
@@ -85,10 +137,13 @@ for i in range(0, len(an), CH):
         for side in (0, 1):
             d = teams[j][side]
             for p, pid in enumerate(d.player_id):
+                if str(pid).startswith("stand-in:"):
+                    continue
                 x = res[:, side, p]
                 if x[:, STATS.index("targets")].mean() < 0.5 and x[:, STATS.index("carries")].mean() < 0.5:
                     continue
                 r = {"game_id": gid, "week": int(gid[5:7]), "player_id": pid, "pos": d.pos[p], "team": d.team[p],
+                     "short": bool(short.get((gid, d.team[p]), False)) if a.lists else False,
                      "mean_targets": x[:, 0].mean(), "mean_rec": x[:, 1].mean(), "mean_rec_yds": x[:, 2].mean(),
                      "mean_carries": x[:, 4].mean(), "mean_rush_yds": x[:, 5].mean()}
                 for stat, ls in LINES.items():

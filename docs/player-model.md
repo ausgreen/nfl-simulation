@@ -305,7 +305,7 @@ the cleaner definition); the rest of the gap is unexplained.
   `game_players(ps, team, box, out, qb)`: the players active in any of the team's last 3 games and in its latest one
   (since 2026-12-03: a WR/TE/RB who missed it plays the next game only 29-38% of the time, 2017-26, and ESPN's out list
   leaves out injured reserve; Puka Nacua, on IR after week 9, kept 6 targets a game until then), less those ESPN's
-  injury report lists as out, plus anyone in ESPN's box score (no history: his position's average share), with his
+  injury report lists as out (their shares: `stand_ins`, below), plus anyone in ESPN's box score (no history: his position's average share), with his
   numbers so far; `chances(slate, ...)`: mean, 10th / 50th / 90th percentile, P(>= line) on a 5-yard / 1-catch grid.
 - `espn.add_summary` adds `skill` (receiving and rushing so far) and `inactive` (out); `espn.box` includes them, so a
   late box score re-simulates the game as it does for passing.
@@ -322,6 +322,30 @@ the cleaner definition); the rest of the gap is unexplained.
 Not yet: watch-list and paper-trading support for player markets; players who leave the game live (only the
 exit hazard; no `out` from the feed); a player traded since his last game shows on his old team until he plays.
 Simulation time: ~1.4 s a game state (was ~1.1).
+
+## Stand-ins for the listed-out (2026-12-07)
+
+Before: a listed-out player's share went to the teammates still listed, in proportion to their shares. With Jadarian
+Price (35% of SEA's carries) out, Zach Charbonnet got 93% of the backs' carries in the model (24 a game; 15-20 in
+his real games), 30 points above Kalshi on every rushing line. In 135 games, 2012-26, where a team's #2 back (20-45%
+of its carries) was out and its #1 played, the #1's share went from 56% to 67% (the proportional rule: 81%); backs
+new to the rotation took a third of the #2's carries (`data/live/analysis/rb2out/study.py`).
+
+`data/live/analysis/rb2out/replace.py`, every listed-out (Out / Doubtful) regular who'd played the team's previous
+game, 2012-26: players with no targets (carries) in the team's last 3 games took 19% [15-22%] of his targets (21%
+[18-25%] of his carries) beyond their 3% share in a game with no regular missing (WR 19%, TE 15%, RB 13% of
+targets); the teammates at his position took 28% of his targets (10% of his carries) more than in proportion.
+`live.stand_ins` does that: `STAND_IN` of his share to a stand-in at his position (simulated, never shown or
+priced), `SAME_POS` more to his position's players (to the stand-in if there are none), the rest in proportion.
+Only for players active in the team's latest game (otherwise whoever replaced him is already listed). In a game, a
+player new to the box score takes the stand-in's share at his position.
+
+`backtest.py --lists` lists players as the live app does before kickoff (active in the previous game, or in the
+last 3 and on the report with no status / Questionable, less Out / Doubtful) instead of who actually played;
+`--stand-in` adds the stand-ins. 2024 + 2025 (`rb2out/short_compare.py`): on the teams with a listed-out regular
+(252 games) Brier better on receiving yards, receptions and rushing yards in 100% of game resamples (0.0745 ->
+0.0738, 0.0814 -> 0.0802, 0.0356 -> 0.0350); other teams unchanged. Their backs' carries 7.84 -> 7.62 (actual 7.16;
+other teams 7.49 vs 6.85, the lists' usual excess). The rates were measured on seasons that include the test ones.
 
 ## Missing receivers in the QB's expectation (2026-12-01)
 

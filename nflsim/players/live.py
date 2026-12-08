@@ -194,6 +194,44 @@ def returning(ds: Dataset, season: int, week: int) -> dict[str, set]:
     return out
 
 
+# A player listed out who was active in his team's latest game: part of his share goes to players new to the rotation
+# (a stand-in at his position: simulated, never shown), part, beyond the proportional split, to the teammates at his
+# position; the rest is split in proportion among everyone, as before. Players with no targets (carries) in the
+# team's last 3 games took 19% (21%) of a listed-out regular's targets (carries) above their usual share, and his
+# position's regulars 28% (10%) more than in proportion (2012-26; data/live/analysis/rb2out/replace.py). With the
+# proportional rule alone, a lead back whose #2 is out took 94% of the backs' carries in the model, 72% in fact.
+STAND_IN = {"p_target": 0.19, "p_carry": 0.21}
+SAME_POS = {"p_target": 0.28, "p_carry": 0.10}
+
+
+def stand_ins(kept: pd.DataFrame, gone: pd.DataFrame, priors: dict) -> pd.DataFrame:
+    """`kept` (a team's players) with the shares of `gone` (its listed-out players who'd have played) passed on as
+    STAND_IN / SAME_POS say: the same-position bonus added to `kept`'s p_target / p_carry, and one stand-in row per
+    position (player_id "stand-in:<pos>", stand_in True, his position's prior target profile) appended."""
+    d = kept.copy()
+    d["stand_in"] = d.get("stand_in", False)
+    gone = gone[gone.pos.isin(["WR", "TE", "RB"])]
+    new = []
+    for pos, g in gone.groupby("pos"):
+        same = (d.pos == pos) & ~d.stand_in.astype(bool)
+        row = {"p_target": 0.0, "p_carry": 0.0}
+        for c in ("p_target", "p_carry"):
+            s = float(g[c].sum())
+            row[c] = STAND_IN[c] * s
+            w = d.loc[same, c]
+            if w.sum() > 0:
+                d.loc[same, c] = w + SAME_POS[c] * s * w / w.sum()
+            else:  # nobody left at his position: the stand-in takes it
+                row[c] += SAME_POS[c] * s
+        pr = priors.get(pos, {}).get("profile", np.full(len(PT.OUTCOMES), 1 / len(PT.OUTCOMES)))
+        new.append({"player_id": f"stand-in:{pos}", "name": f"Stand-in {pos}", "key": f"stand-in {pos.lower()}",
+                    "team": g.team.iloc[0] if "team" in g else None, "pos": pos, "recent": True, "latest": True,
+                    "stand_in": True, **row, **{f"prof{i}": v for i, v in enumerate(pr)}})
+    if new:
+        d = pd.concat([d, pd.DataFrame(new)], ignore_index=True)
+    return d
+
+
 def game_players(ps: PlayerSetup, team: str, box: list | None = None, out: set | None = None,
                  qb: str | None = None, back: set | None = None) -> pd.DataFrame:
     """One team's players for Slate.build. box: ESPN's box score rows for the team (espn.add_summary's `skill`:
@@ -205,7 +243,10 @@ def game_players(ps: PlayerSetup, team: str, box: list | None = None, out: set |
         d = d[d.latest | d.key.isin(back or ())]
     d = d[(d.pos != "OTH") | (d.p_target + d.p_carry > 0.002)]
     outk = {name_key(n) for n in (out or ())}
-    d = d[~d.key.isin(outk)]
+    gone = d[d.key.isin(outk)]
+    if "latest" in gone:  # out after missing the latest game too: whoever replaced him is already here
+        gone = gone[gone.latest]
+    d = stand_ins(d[~d.key.isin(outk)], gone, ps.priors)
     for c in STATS:
         d[f"now_{c}"] = 0.0
     d["espn_id"] = None
@@ -222,8 +263,11 @@ def game_players(ps: PlayerSetup, team: str, box: list | None = None, out: set |
                     row = pd.DataFrame([{"player_id": f"espn:{eid}", "name": name, "key": k, "pos": pos, "recent": True,
                                          "p_target": pr["target"], "p_carry": pr["carry"],
                                          **{f"prof{i}": v for i, v in enumerate(pr["profile"])}}])
-                row = row.assign(team=team, **{f"now_{c}": 0.0 for c in STATS}, espn_id=None)
+                row = row.assign(team=team, **{f"now_{c}": 0.0 for c in STATS}, espn_id=None, stand_in=False)
                 new.append(row)
+                si = d.index[d.stand_in.astype(bool) & (d.pos == row.pos.iloc[0])]
+                for c in ("p_target", "p_carry"):  # he's the stand-in (or one of them): its share is his now
+                    d.loc[si, c] = (d.loc[si, c] - float(row[c].iloc[0])).clip(lower=0.0)
                 d = pd.concat([d, row], ignore_index=True)
                 hit = d.index[d.key == k]
             i = hit[0]
@@ -244,10 +288,12 @@ def _q(v: np.ndarray) -> dict:
 def chances(slate: Slate, row: int, team: int, players: pd.DataFrame, min_touches: float = 0.5) -> list[dict]:
     """Each player's simulated numbers (players: the game_players frame of that team, in slate order): what he has
     now, mean / 10th / 50th / 90th percentile of each stat at the end, and P(>= line) on SHOWN's grid, for players
-    who get at least `min_touches` targets or carries on average (or have some already)."""
+    who get at least `min_touches` targets or carries on average (or have some already); not the stand-ins."""
     res = slate.result[row, :, team]  # (n, P, stats)
     out = []
     for j, p in enumerate(players.itertuples(index=False)):
+        if getattr(p, "stand_in", False) == True:  # noqa: E712 (NaN on rows from before stand-ins)
+            continue
         x = res[:, j]
         tgt, car = x[:, STATS.index("targets")].mean(), x[:, STATS.index("carries")].mean()
         now = {c: float(getattr(p, f"now_{c}")) for c in STATS}

@@ -53,6 +53,13 @@ h2 { margin: 0 0 10px; font-size: 15px; text-transform: uppercase; letter-spacin
 details.play > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 6px 0; }
 details.play[hidden] { display: none; }
 .lines .group th { padding-top: 14px; color: var(--ink-2); font-size: 13px; }
+.moves { margin-top: 14px; overflow-x: auto; }
+.moves h3 { font-size: 13px; color: var(--ink-2); margin: 0 0 4px; }
+.moves th { font-weight: 400; font-size: 12px; color: var(--ink-3); line-height: 1.25; }
+.moves table { width: 100%; border-collapse: collapse; }
+.moves td, .moves th { padding: 4px 6px; border-bottom: 1px solid var(--rule-2); }
+.moves td:first-child { white-space: nowrap; }
+.moves td.up { color: var(--accent); font-weight: 600; } .moves td.down { color: var(--warn); font-weight: 600; }
 .lines .group button { font-size: 12px; padding: 1px 8px; margin-left: 8px; border-radius: 999px; font-weight: 400; }
 @media (max-width: 620px) {
   .lines td:first-child { white-space: nowrap; }
@@ -126,6 +133,7 @@ details.play[hidden] { display: none; }
       <div class="muted" style="font-size:12px;margin-top:4px"><span class="range-key"></span>likely range of the chance ·
       <span class="mark-key"></span>Kalshi price for the side shown: bar past the mark = the model rates it above the price.
         Long lists start with the 5 lines nearest a coin flip. Quarters don't count overtime; the 2nd half and the game do.</div>
+      <div class="moves" id="moves" hidden></div>
     </section>
   </section>
 
@@ -380,8 +388,9 @@ details.play[hidden] { display: none; }
 
   function qbLines(d, q) {
     const m = market(d, q);
-    // lines still in play: not ones already cleared, nor ones nobody gives a chance
-    const lines = q.lines.filter((l) => ((l.line >= 150 && l.line <= 350) || (m && m.lines[l.line])) && q.yds < l.line
+    // lines still in play: not ones already cleared (passing yards can drop, so reached isn't won until the model says
+    // so), nor ones nobody gives a chance
+    const lines = q.lines.filter((l) => ((l.line >= 150 && l.line <= 350) || (m && m.lines[l.line])) && !nfl.cleared("pass_yds", q.yds, l.line, l.p)
       && (l.p >= 0.005 || (m && m.lines[l.line] && m.lines[l.line].ask > 0.02)));
     if (!lines.length) return `<div class="muted">Every line is decided.</div>`;
     const price = (l) => {
@@ -438,6 +447,7 @@ details.play[hidden] { display: none; }
       .sort((a, b) => { const x = order(a.m), y = order(b.m); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
     const parts = Object.keys(PARTS).filter((k) => rows.some((r) => r.m.part === k));
     $("part-now").innerHTML = "";
+    $("moves").hidden = true;
     if (!parts.length) {
       $("parts").innerHTML = "";
       $("lines-rows").innerHTML = `<tr><td class="muted" colspan="4">Kalshi lists no open score markets for this game.</td></tr>`;
@@ -457,20 +467,46 @@ details.play[hidden] { display: none; }
           `<b class="ask" style="left:${(b * 100).toFixed(1)}%" title="Kalshi ${side} ${cents(b)} · model ${pct(sp(p))}"></b>`}</div></td></tr>`;
     };
     // one group per kind of market; long ladders start with only the lines still in doubt
+    const shown = [];
     $("lines-rows").innerHTML = GROUPS.map(([kind, title]) => {
       const all = rows.filter((r) => r.m.part === part && r.m.kind === kind);
       if (!all.length) return "";
       const near = new Set([...all].sort((a, b) => Math.abs(a.p - 0.5) - Math.abs(b.p - 0.5)).slice(0, 5));  // nearest a coin flip
       const close = all.filter((r) => near.has(r)), fold = all.length > 6, open = !fold || shownAll.has(kind);
       const toggle = fold ? `<button type="button" data-more="${kind}">${open ? "Show fewer" : `Show all ${all.length}`}</button>` : "";
+      shown.push(...(open ? all : close));
       return `<tr class="group"><th colspan="4">${title}${toggle}</th></tr>${(open ? all : close).map(row).join("")}`;
     }).join("");
+    renderMoves(d, shown);
+  }
+
+  // what this drive does to the markets shown: each one's chance after each likely way the drive ends (the simulated
+  // games in which it ended that way); their average, weighted by how often each happens, is about the chance now
+  function renderMoves(d, shown) {
+    const dv = d.drive, outs = ((dv && dv.outcomes) || []).filter((x) => x.scores && x.scores[part]).slice(0, 4);
+    if (!outs.length || !shown.length || d.status !== "in") return;
+    const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+    const who = dv.kickoff ? `${dv.team} next drive` : `${dv.team} drive`;
+    const head = `<tr><th>If the ${esc(who)} ends in</th><th class="r">Now</th>${outs.map((x) =>
+      `<th class="r">${esc(cap(x.result))}<br><span class="num">${pct(x.prob)}</span></th>`).join("")}</tr>`;
+    const body = shown.map(({ m, p }) => {
+      const now = sp(p);
+      return `<tr><td>${esc((isNo() ? "No: " : "") + marketLabel(m))}</td><td class="r num">${pct(now)}</td>${outs.map((x) => {
+        const q = sp(scoreChance(d, m, x.scores[m.part])), dq = q - now;
+        const cls = Math.abs(dq) < 0.02 ? "" : dq > 0 ? "up" : "down";
+        return `<td class="r num ${cls}" title="${esc(`${cap(x.result)}: ${pct(q)} (${dq >= 0 ? "+" : "−"}${Math.round(Math.abs(dq) * 100)} pts)`)}">${pct(q)}</td>`;
+      }).join("")}</tr>`;
+    }).join("");
+    $("moves").innerHTML = `<h3>How this drive moves them</h3><table class="mv"><thead>${head}</thead><tbody>${body}</tbody></table>
+      <div class="muted" style="font-size:12px;margin-top:4px">Each market's chance in the simulated games where the drive ended that way
+        (timing and field position as the simulation played them). Use it to see where a price should go when the drive ends.</div>`;
+    $("moves").hidden = false;
   }
   // players: each one's chance of reaching Kalshi's lines for a stat (d.players, d.playerLines), beside Kalshi's prices;
   // passing yards are the QB panels (#qbs, drawn by draw)
   const PSTATS = { pass_yds: "Passing yards", rec_yds: "Receiving yards", receptions: "Receptions", rush_yds: "Rushing yards" };
   let pstat = PSTATS[store.get("live:pstat")] ? store.get("live:pstat") : "pass_yds";
-  const { fullKey, gridChance } = nfl;
+  const { fullKey, gridChance, cleared } = nfl;
   const unit = (v) => pstat === "receptions" ? `${Math.round(v)}` : `${Math.round(v)}`;
   function renderPlayers(d) {
     $("pstat").innerHTML = Object.entries(PSTATS).map(([k, t]) => `<button type="button" data-pstat="${k}" aria-pressed="${k === pstat}">${t}</button>`).join("");
@@ -495,12 +531,13 @@ details.play[hidden] { display: none; }
       if (!rows.length) return "";
       const body = rows.slice(0, 10).map(({ p, m }) => {
         const s = p.stats[pstat], now = nowOf(p);
-        const chips = m.filter((k) => now < k.line).map((k) => {
+        const won = (k) => cleared(pstat, now, k.line, chance(p, k.line));
+        const chips = m.filter((k) => !won(k)).map((k) => {
           const c = chance(p, k.line), b = buyAt(k), q = c == null ? null : sp(c);
           const tip = `Kalshi ${p.name} ${lab(k.line)}: buy ${side} ${cents(b)} · sell ${side} ${cents(sellAt(k))} · last yes ${cents(k.last)} · model ${pct(q)}`;
           return `<span class="chip${q != null && b != null && q - b >= 0.10 ? " edge" : ""}" title="${esc(tip)}">${lab(k.line)} <b>${pct(q)}</b> <a href="${esc(k.url)}" target="_blank" rel="noopener">${cents(b)}</a></span>`;
         }).join("");
-        const done = m.filter((k) => now >= k.line).length;
+        const done = m.filter(won).length;
         return `<tr data-key="${esc(t.team)}-${esc(p.id)}-${pstat}"><td class="who">${esc(p.name)} <small>${esc(p.pos)}${pre ? "" : ` · ${unit(now)} now`}</small></td>
           <td class="r num proj" title="${esc(`${PSTATS[pstat]}: 80% range ${unit(s.p10)}–${unit(s.p90)}, mean ${s.mean.toFixed(1)}`)}">${unit(s.median)} <small class="muted">${unit(s.p10)}–${unit(s.p90)}</small></td>
           <td><div class="chips">${chips || (m.length ? `<span class="muted">every line cleared</span>` : `<span class="muted">—</span>`)}${done && chips ? `<span class="muted" style="font-size:12px">+${done} cleared</span>` : ""}</div></td></tr>`;

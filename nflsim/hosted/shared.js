@@ -28,6 +28,8 @@ const nfl = (() => {
     if (grid[j] === L || j === 0) return at(j);
     return at(j - 1) + (at(j) - at(j - 1)) * (L - grid[j - 1]) / (grid[j] - grid[j - 1]);
   };
+  // a line already won: receptions only go up; yards can still drop (a kneel, a loss), so those wait for the model
+  const cleared = (stat, now, line, p) => (p != null && p >= 0.999) || (stat === "receptions" && (now || 0) >= line);
   const nameKey = (n) => String(n || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z ]/g, " ").trim().split(/\s+/).pop();
 
@@ -99,6 +101,6 @@ const nfl = (() => {
   };
   const watchButton = (entry) => entry.t ? `<button type="button" class="watch" data-entry="${esc(JSON.stringify(entry))}" aria-pressed="${watchStore.has(entry.t)}">${watchStore.has(entry.t) ? "Watching" : "Watch"}</button>` : "";
 
-  return { $, esc, pct, cents, ago, kickoff, store, getJSON, nameKey, fullKey, gridChance, seen, restart, cue, listen, streaming, above, scoreChance,
+  return { $, esc, pct, cents, ago, kickoff, store, getJSON, nameKey, fullKey, gridChance, cleared, seen, restart, cue, listen, streaming, above, scoreChance,
            scoreRange, marketLabel, WATCH_KEY, watchStore, watchButton };
 })();

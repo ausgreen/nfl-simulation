@@ -66,6 +66,22 @@ def test_overtime_after_a_tied_regulation():
     assert ((p[..., 0] == 3) & (p[..., 1] == 0)).mean() > 0.6
 
 
+@pytest.mark.slow
+def test_full_games_trace_how_the_drive_in_progress_ended_as_a_drive_simulation_does():
+    from nflsim.data import load
+    from nflsim.sim import engine as E
+    from nflsim.sim.pregame import season_setup
+
+    tb = season_setup(load(), load().current_season).tb
+    sd = E.kickoff_start().assign(clock=2000.0, kick=False, yl=60.0, down=1, togo=10.0)
+    trace = {}
+    E.simulate(tb, sd, 6000, seed=1, points=True, trace=trace)
+    drv = E.simulate(tb, sd, 6000, seed=2, drive=True)["result"][0]
+    assert (trace["drive"][0] >= 0).all()
+    for code in range(len(E.DRIVE_RESULTS)):
+        assert abs((trace["drive"][0] == code).mean() - (drv == code).mean()) < 0.025
+
+
 def test_weighted_empirical_draws_in_proportion_to_the_weights():
     import pandas as pd
 

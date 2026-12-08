@@ -320,3 +320,13 @@ Questions:
   sits, and the backups' markets are where a late scratch moves prices (their share jumps). Measure with the props
   history: how Questionable players' and their backups' prices move from Friday to the inactive list to kickoff, and
   whether the model's split (above) beats Kalshi's.
+
+## QB passing-yards lines: calibrated, no edge on Kalshi (checked 2026-12-06)
+
+177 QB-games, Oct 25-Dec 6, history state cards vs final yards (`data/live/analysis/qbcal/calib.py`): calibrated before
+the game and through Q3 (lines at 75-85%: 80% predicted, 79-80% real), overconfident in Q4 (80% -> 69%; 95%+ -> 95%
+in-game vs 97.5% predicted). Against Kalshi's quotes (`bt.py`, quotes via `filter_qb.py` on the server; bets on the
+model's gap >= 5c, filled 5 s later plus fees, one per market and side, CI over QB-games): no reliable profit. YES
++2% (−6..+10%), NO −5% (−12..+2%); the model's ~80% lines won 72% at a 70¢ price, break-even. Brier vs Kalshi's mid:
+even pregame-Q3 (Kalshi better in 36-80% of resamples), Kalshi clearly better in Q4 (100%). Pregame NO +9%
+(−8..+25%, 55 QB-games) is paper rule 2's spot; it's −10% live so far.

@@ -68,7 +68,8 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
     counts of snaps (plays from scrimmage) and changes of possession.
 
     trace (a dict, filled in place): per game, "first" (rows, n) the first snap's event (code into EVENTS, -1 if
-    none), "first_pos" (rows, n) its offense, and "dropbacks" (rows, n, 2) each starter's dropbacks from here on.
+    none), "first_pos" (rows, n) its offense, "dropbacks" (rows, n, 2) each starter's dropbacks from here on, and
+    "drive" (rows, n) how the drive in progress ended, as drive=True would code it (DRIVE_RESULTS, -1 if it didn't).
 
     players (a players.slate.Slate, filled in place): who got each target and carry, and each player's numbers in
     every simulated game (slate.result, slate.first_td). It draws from its own random stream, so everything else
@@ -153,6 +154,7 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
     plays = np.zeros(r * n, dtype=np.int16)
     if trace is not None:
         snap1, snap1_pos, drops = np.full(r * n, -1, np.int8), np.full(r * n, -1, np.int8), np.zeros((r * n, 2))
+        drv_end = np.full(r * n, -1, np.int8)  # how the drive in progress ended
 
     for _ in range(max_steps):
         a = np.flatnonzero(~done)
@@ -194,6 +196,10 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             if drive:
                 for code, rows in (("touchdown", ret_td), ("fumble lost", lost)):
                     result[rows], done[rows] = DRIVE_RESULTS.index(code), True
+            if trace is not None:
+                for code, rows in (("touchdown", ret_td), ("fumble lost", lost)):
+                    rows = rows[drv_end[rows] < 0]
+                    drv_end[rows] = DRIVE_RESULTS.index(code)
             a = a[~kick[a] & ~done[a]]
             if not len(a):
                 continue
@@ -478,14 +484,18 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
 
         pos[a], yl[a], down[a], togo[a], kick[a], clock[a] = np_, ny, nd, np.maximum(nt, 1), nk, nc
         done[a[ended]] = True
-        if drive:
+        if drive or trace is not None:
             over = turn | on_downs | kicked | dtd | half | ended | period_end
             code = np.select([dtd, safety, td, fg_good, call == 3, call == 2, on_downs, ev == 3, ev == 4, half,
                               ended | period_end],
                              np.arange(len(DRIVE_RESULTS)), -1)
+        if drive:
             plays[a] += 1
             result[a[over]] = code[over]
             done[a[over]] = True
+        if trace is not None:
+            first_end = over & (drv_end[a] < 0)
+            drv_end[a[first_end]] = code[first_end]
         if record or trace is not None:
             ev[iu], ev[ifg] = 6, np.where(fg_good[ifg], 7, 8)
             ev[ik], ev[call == 5] = 9, 10
@@ -498,7 +508,8 @@ def simulate(tb: T.Tables, start: pd.DataFrame, n: int, seed: int = 0, max_steps
             snap1[a[new]], snap1_pos[a[new]] = ev[new], p[new]
 
     if trace is not None:
-        trace.update(first=snap1.reshape(r, n), first_pos=snap1_pos.reshape(r, n), dropbacks=drops.reshape(r, n, 2))
+        trace.update(first=snap1.reshape(r, n), first_pos=snap1_pos.reshape(r, n), dropbacks=drops.reshape(r, n, 2),
+                     drive=drv_end.reshape(r, n))
     if players is not None:
         players.finish()
     if drive:

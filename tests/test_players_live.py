@@ -32,7 +32,7 @@ def test_game_players_recent_actives_less_the_out_plus_the_box_score():
     box = [("Chris Godwin", "e1", {"targets": 3, "receptions": 2, "rec_yds": 31}),
            ("New Guy", "e9", {"targets": 1, "receptions": 1, "rec_yds": 12})]
     d = PL.game_players(ps, "TB", box=box, out=["Hurt Guy"], qb="Baker Mayfield")
-    assert set(d.name) == {"Chris Godwin", "Bucky Irving", "Baker Mayfield", "New Guy"}  # not the old or the hurt one
+    assert set(d.name) == {"Chris Godwin", "Bucky Irving", "Baker Mayfield", "New Guy", "Stand-in TE"}  # not the old or the hurt one
     g = d.set_index("name")
     assert g.loc["Chris Godwin", "now_rec_yds"] == 31 and g.loc["Chris Godwin", "now_targets"] == 3
     assert g.loc["New Guy", "p_target"] == 0.05  # no history: his position's average share
@@ -123,3 +123,38 @@ def test_a_player_who_missed_the_latest_game_is_back_when_the_weeks_report_expec
     ps.shares["latest"] = [False, True, False, True, True]
     assert "Chris Godwin Jr." in set(PL.game_players(ps, "TB", back=back["TB"]).name)
     assert "Chris Godwin Jr." not in set(PL.game_players(ps, "TB").name)
+
+
+def test_a_listed_out_regular_leaves_part_of_his_share_to_a_stand_in_and_his_position():
+    ps = _setup()
+    ps.shares["latest"] = True
+    base = PL.game_players(ps, "TB", qb="Baker Mayfield").set_index("name")
+    assert "stand_in" not in base or not base.stand_in.astype(bool).any()  # nobody out: as before
+    d = PL.game_players(ps, "TB", out=["Bucky Irving"], qb="Baker Mayfield")
+    si = d[d.stand_in.astype(bool)]
+    # no other back listed: his position's extra goes to the stand-in as well
+    assert list(si.player_id) == ["stand-in:RB"]
+    assert abs(si.p_carry.iloc[0] - (PL.STAND_IN["p_carry"] + PL.SAME_POS["p_carry"]) * 0.6) < 1e-9
+    assert abs(si.p_target.iloc[0] - (PL.STAND_IN["p_target"] + PL.SAME_POS["p_target"]) * 0.1) < 1e-9
+    g = d.set_index("name")
+    assert g.loc["Chris Godwin Jr.", "p_target"] == 0.2  # another position: no bonus, just the proportional split
+    # out after missing the latest game too: no stand-in (whoever replaced him is already listed)
+    ps.shares["latest"] = [True, False, False, True, True]
+    d = PL.game_players(ps, "TB", out=["Bucky Irving"], back={"bucky irving"}, qb="Baker Mayfield")
+    assert not d.stand_in.astype(bool).any()
+    # a new player in the box score at the stand-in's position takes its share
+    ps.shares["latest"] = True
+    d = PL.game_players(ps, "TB", out=["Bucky Irving"], box=[("Sean Tucker", "e5", {"carries": 2})], qb="Baker Mayfield")
+    si = d[d.stand_in.astype(bool)].iloc[0]  # the box-score newcomer, with no history, is guessed a back (carries only)
+    full = (PL.STAND_IN["p_carry"] + PL.SAME_POS["p_carry"]) * 0.6
+    assert si.p_carry < full and "Sean Tucker" in set(d.name)
+
+
+def test_chances_leave_out_the_stand_ins():
+    import types
+    d = pd.DataFrame([{"player_id": "1", "name": "A", "pos": "RB", "stand_in": False, **{f"now_{c}": 0.0 for c in PL.STATS}},
+                      {"player_id": "stand-in:RB", "name": "Stand-in RB", "pos": "RB", "stand_in": True,
+                       **{f"now_{c}": 0.0 for c in PL.STATS}}])
+    res = np.ones((1, 50, 2, 2, len(PL.STATS))) * 5
+    out = PL.chances(types.SimpleNamespace(result=res), 0, 0, d)
+    assert [p["name"] for p in out] == ["A"]

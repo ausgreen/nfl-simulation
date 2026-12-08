@@ -67,6 +67,7 @@ def ordinal(d: int) -> str:
 RUN_BUCKETS = [("for a loss", -1), ("0–3 yds", 3), ("4–7 yds", 7), ("8–14 yds", 14), ("15+ yds", 99)]
 COMP_BUCKETS = [("≤5 yds", 5), ("6–10 yds", 10), ("11–19 yds", 19), ("20–39 yds", 39), ("40+ yds", 99)]
 N_BUCKETS = 8
+DRIVE_MIN = 0.04  # a drive outcome in fewer of the full simulated games than this gets no score-market chances
 
 
 def snap_buckets(event: np.ndarray, gain: np.ndarray) -> np.ndarray:
@@ -519,12 +520,17 @@ class LiveModel:
                           "margin": drv["margin"][0], "net": drv["pts"][0, :, p] - drv["pts"][0, :, 1 - p]})
         d = d[d.result >= 0]
         outcomes = []
+        live_q = None if s["status"] == "post" or ot else full_q[0]
         for code, g in sorted(d.groupby("result"), key=lambda kv: -len(kv[1]))[:5]:
             margin = g.margin.mode().iloc[0]
             used = float(g.used.median())
+            # the score markets after the drive ends this way: the full games in which it did
+            these = trace["drive"][0] == code
+            after = None if s["status"] == "post" or these.mean() < DRIVE_MIN else \
+                score_chances(s, st["clock"], full_p[0][these], None if live_q is None else live_q[these])
             outcomes.append({"prob": len(g) / N_DRIVE, "result": E.DRIVE_RESULTS[int(code)],
                              "plays": float(g.plays.median()), "time": f"{int(used) // 60}:{int(used) % 60:02d}",
-                             "score": score_after(margin) if margin != st["margin"] else None})
+                             "score": score_after(margin) if margin != st["margin"] else None, "scores": after})
         drive = {"team": off, "kickoff": bool(st["kick"]), "outcomes": outcomes,
                  "expPts": float(d.net.sum() / N_DRIVE) if len(d) else None}
         situation = "kickoff" if st["kick"] else \
